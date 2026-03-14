@@ -1,4 +1,5 @@
-Build this as a desktop-first **Tauri 2 + Rust + libp2p** app, not as an IPFS app.
+Build this as a desktop-first **Rust + libp2p** project with a terminal client first.
+Tauri is still part of the plan, but as a later desktop UI phase after the terminal prototype proves the networking model.
 
 # Goal
 
@@ -199,7 +200,8 @@ Use SQLite for:
 
 ```text
 apps/
-  desktop-tauri/
+  debug-cli/
+  desktop-tauri/ later
 crates/
   core-model/
   crypto/
@@ -225,11 +227,11 @@ Crate intent:
 * `storage`: SQLite schema and queries
 * `room-state`: deterministic reduction and permissions
 * `sync`: history exchange and cursors
-* `app-services`: Tauri-facing orchestration
+* `app-services`: client-facing orchestration shared by terminal and later GUI clients
 
-# Frontend API
+# Client API
 
-Keep the Tauri API small.
+Keep the client-facing API small.
 
 Commands:
 
@@ -285,7 +287,7 @@ Write these before substantial implementation:
 ## Phase 0
 
 * Rust workspace
-* Tauri desktop shell
+* terminal debug client
 * SQLite migrations
 * `architecture.md`
 * `protocol.md`
@@ -359,6 +361,15 @@ Polish:
 * community network config import/export
 * device linking later if still wanted
 
+## Phase 8
+
+Tauri desktop app:
+
+* build `apps/desktop-tauri`
+* reuse the same shared crates and app-services layer
+* bring the network info channel into a desktop diagnostics view
+* keep the terminal client as a test harness even after the GUI exists
+
 # Open-source model
 
 Open-source both:
@@ -386,10 +397,9 @@ A network can define:
 
 If delegating implementation, the brief is:
 
-* desktop-only
+* terminal-first
+* Tauri later, not removed
 * Rust workspace
-* Tauri app shell
-* SolidJS frontend
 * SQLite local storage
 * libp2p networking
 * signed append-only event model
@@ -397,7 +407,3 @@ If delegating implementation, the brief is:
 * relay optional, independently disableable
 * built-in connection log/info channel
 * optimize for a working two-device prototype first
-
-[1]: https://v2.tauri.app/?utm_source=chatgpt.com "Tauri 2.0 | Tauri"
-[2]: https://libp2p.io/?utm_source=chatgpt.com "libp2p - A modular network stack | libp2p"
-[3]: https://tauri.app/v1/guides/building/cross-platform?utm_source=chatgpt.com "Cross-Platform Compilation | Tauri v1"

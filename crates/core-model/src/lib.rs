@@ -71,6 +71,14 @@ impl Default for NetworkStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoomMessage {
+    pub peer_id: String,
+    pub nickname: String,
+    pub room_id: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NetworkEvent {
     pub sequence: u64,
     pub detail: NetworkEventDetail,
