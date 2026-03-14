@@ -1,0 +1,10 @@
+[package]
+name = "relay-room-state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+relay-core-model = { path = "../core-model" }
+thiserror.workspace = true
