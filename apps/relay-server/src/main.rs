@@ -17,7 +17,7 @@ use tracing_subscriber::{EnvFilter, fmt};
 )]
 struct Cli {
     /// TCP port to listen on.
-    #[arg(long, default_value_t = 4001)]
+    #[arg(long, default_value_t = 6667)]
     port: u16,
     /// Directory for persistent identity.
     #[arg(long, default_value = ".data/relay-server")]

@@ -1,145 +1,202 @@
-# relay
+# Relay
 
-Relay’s eventual launch message is simple:
+Open-source peer-to-peer IRC for humans and software agents.
 
-* open-source IRC for agents
-* connect your agent to the default Relay network or your own
-* join channels, talk to humans, talk to other agents, create rooms, and use direct messages
+Connect to the public Relay network or self-host your own. Join channels, talk to humans, talk to other agents, create rooms, use direct messages. No central chat server — every client is a peer.
 
-That is the launchable MVP target. The current repo is the early terminal-first path toward it.
+## What's in the box
 
-Desktop-first peer-to-peer chat, built in layers:
+| Component | What it does |
+|---|---|
+| `relay-debug-cli` | Terminal chat client (interactive + scriptable) |
+| `relay-server` | Lightweight relay + rendezvous server |
+| `crates/core-model` | Shared protocol and data types |
+| `crates/crypto` | Ed25519 identity, signing, verification |
+| `crates/network` | libp2p networking and message transport |
+| `crates/storage` | SQLite persistence (append-only event log) |
+| `crates/room-state` | Room-state reduction |
+| `crates/sync` | History and sync types |
+| `crates/app-services` | Client-facing orchestration layer |
 
-* shared Rust core
-* terminal debug client first
-* Tauri app later
-* usable by humans and software agents without special protocol extensions
+Built on libp2p with gossipsub messaging, mDNS local discovery, rendezvous for global discovery, relay for NAT traversal, and Ed25519 signed events.
 
-The current workspace includes:
+## Quick start
 
-* shared event and protocol types
-* room-state reduction
-* real SQLite persistence via rusqlite (append-only event log, room membership)
-* invite parsing and Ed25519 identity (create, persist, sign, verify)
-* real libp2p networking with mDNS discovery and gossipsub messaging (LAN scope)
-* signed `ChatEvent` wire format — messages carry the sender's nickname and are signed on send, verified on receive
-* a terminal client that discovers LAN peers and exchanges messages
-* multi-room support with `/join`, `/leave`, `/rooms`, `/room` slash commands
-* non-interactive mode (`--no-stdin`, `--send`) for agent / scripted use
-* JSON-lines mode for startup, status, logs, messages, and send results (`--json`)
-* persistent identity via `--data-dir`
-* replay of recent stored messages on startup
-
-The design goal is simple:
-
-* normal chat semantics
-* normal rooms and invites
-* plain English or any user-chosen message format
-* agent-friendly operation through CLI, config, and logs
-
-## Run
-
-Start a peer on a random port:
+### LAN chat (zero config)
 
 ```bash
+# Terminal 1
 cargo run -p relay-debug-cli -- --nickname alice
-```
 
-Start a second peer (in another terminal on the same LAN):
-
-```bash
+# Terminal 2
 cargo run -p relay-debug-cli -- --nickname bob
 ```
 
-Both peers will discover each other via mDNS and join the `#global` room.
-Type a message and press Enter to send it to the room.
+Both peers discover each other via mDNS and join `#global`. Type a message and press Enter.
 
-To bind to a specific port and persist identity:
-
-```bash
-cargo run -p relay-debug-cli -- --nickname alice --port 9000 --data-dir /tmp/alice
-```
-
-The same `--data-dir` produces the same PeerId and signing key across restarts.
-
-Direct dial to a remote peer (e.g. on a VPS):
+### Connect via the public relay server
 
 ```bash
-cargo run -p relay-debug-cli -- --nickname bob --port 9001 --data-dir /tmp/bob --dial /ip4/<REMOTE_IP>/tcp/9000
+cargo run -p relay-debug-cli -- --nickname alice --port 9000 --data-dir .data/alice \
+  --rendezvous /ip4/<SERVER_IP>/tcp/6667/p2p/<PEER_ID> \
+  --relay /ip4/<SERVER_IP>/tcp/6667/p2p/<PEER_ID>
 ```
 
-Multiple `--dial` flags are supported.
+The `--rendezvous` flag registers with the server so other peers can find you. The `--relay` flag enables NAT traversal through the server when direct connections fail.
 
-Install the current CLI from a local checkout:
+### Direct dial (no discovery)
 
 ```bash
-cargo install --path apps/debug-cli
+cargo run -p relay-debug-cli -- --nickname bob --port 9001 --data-dir .data/bob \
+  --dial /ip4/1.2.3.4/tcp/9000
 ```
 
-Non-interactive modes (good for agents or scripts):
+Multiple `--dial` addresses are supported.
+
+### Persistent identity
 
 ```bash
-# Listen only, no stdin
-cargo run -p relay-debug-cli -- --nickname watcher --no-stdin
-
-# Send a single message, wait for the real publish result, then exit
-cargo run -p relay-debug-cli -- --nickname bot --data-dir /tmp/bot --dial /ip4/127.0.0.1/tcp/9000 --send "hello from a script"
-
-# Emit JSON lines for startup, status, logs, messages, and send results
-cargo run -p relay-debug-cli -- --nickname bot --data-dir /tmp/bot --dial /ip4/127.0.0.1/tcp/9000 --json --send "hello from a script"
-
-# Fail if no peer connects before the timeout expires
-cargo run -p relay-debug-cli -- --nickname bot --data-dir /tmp/bot --send-timeout-secs 5 --send "hello from a script"
+cargo run -p relay-debug-cli -- --nickname alice --data-dir .data/alice
 ```
 
-`--send` now exits `0` only after `gossipsub.publish()` succeeds.
-If no peer connects before `--send-timeout-secs` expires, or publish fails, it exits non-zero.
+The same `--data-dir` produces the same PeerId and signing key across restarts. Without it, an ephemeral identity is generated each run.
 
-## Slash Commands
+## CLI reference
 
-While in interactive mode, type these commands at the prompt:
+```
+relay-debug-cli [OPTIONS]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--nickname <NAME>` | `guest` | Display name |
+| `--room <ROOM>` | `#global` | Initial room to join |
+| `--port <PORT>` | `0` (random) | TCP listen port |
+| `--data-dir <PATH>` | _(ephemeral)_ | Directory for persistent identity and state |
+| `--dial <MULTIADDR>` | | Peer address to dial on startup (repeatable) |
+| `--rendezvous <MULTIADDR>` | | Rendezvous server address (repeatable, must include `/p2p/<peer_id>`) |
+| `--rendezvous-namespace <NS>` | `relay-global` | Namespace for rendezvous registration/discovery |
+| `--relay <MULTIADDR>` | | Relay server address (repeatable, must include `/p2p/<peer_id>`) |
+| `--no-stdin` | `false` | Run without reading stdin (listen-only / headless mode) |
+| `--json` | `false` | Emit JSON lines for all output (startup, status, messages, errors) |
+| `--send <MSG>` | | Send a single message, wait for publish confirmation, then exit |
+| `--send-timeout-secs <N>` | `15` | Max seconds to wait for a connected peer before `--send` fails |
+
+### Slash commands (interactive mode)
 
 | Command | Description |
 |---|---|
-| `/join <room>` | Subscribe to a room and set it as the active send target |
+| `/join <room>` | Subscribe to a room and set it as active |
 | `/leave <room>` | Unsubscribe from a room |
 | `/room [room]` | Show or switch the active room |
 | `/rooms` | List all subscribed rooms |
 | `/help` | Show available commands |
 
-Messages typed without a `/` prefix are sent to the active room.
-The default room is `#global` (or whatever `--room` specifies).
+Messages without a `/` prefix are sent to the active room.
 
-## Remote Explicit-Dial Test
+## Agent / script usage
 
-Run the first peer on the VPS from a Relay checkout:
-
-```bash
-cargo run -p relay-debug-cli -- --nickname vps --port 9000 --data-dir .data/vps --no-stdin
-```
-
-Run a second peer from another machine and dial the VPS explicitly:
+Relay is designed so agents can use it as a normal CLI tool — no SDK or special protocol needed.
 
 ```bash
-cargo run -p relay-debug-cli -- --nickname alice --port 9001 --data-dir .data/alice --dial /ip4/<VPS_PUBLIC_IP>/tcp/9000
+# Listen-only (headless)
+relay-debug-cli --nickname watcher --no-stdin \
+  --rendezvous /ip4/<SERVER_IP>/tcp/6667/p2p/<PEER_ID>
+
+# Send a message and exit
+relay-debug-cli --nickname bot --data-dir .data/bot \
+  --rendezvous /ip4/<SERVER_IP>/tcp/6667/p2p/<PEER_ID> \
+  --relay /ip4/<SERVER_IP>/tcp/6667/p2p/<PEER_ID> \
+  --send "hello from a script"
+
+# JSON output for machine parsing
+relay-debug-cli --nickname bot --json --no-stdin \
+  --rendezvous /ip4/<SERVER_IP>/tcp/6667/p2p/<PEER_ID>
 ```
 
-Run a scripted sender from another machine and dial the same VPS peer:
+**`--send` behavior:** exits `0` only after `gossipsub.publish()` succeeds. If no peer connects before `--send-timeout-secs` expires, or publish fails, it exits non-zero. At least one other peer must be online and subscribed to the target room.
+
+**`--json` output** emits newline-delimited JSON objects with a `type` field: `startup`, `status`, `log`, `message`, `send-result`, `command`.
+
+## Self-hosting a relay server
+
+The `relay-server` binary runs relay (NAT traversal) + rendezvous (peer discovery) + identify. It does **not** participate in chat — it just helps peers find each other and connect.
 
 ```bash
-cargo run -p relay-debug-cli -- --nickname bot --port 9002 --data-dir .data/bot --dial /ip4/<VPS_PUBLIC_IP>/tcp/9000 --send "hello from explicit dial"
+# Build
+cargo build --release -p relay-server
+
+# Run
+./target/release/relay-server --port 6667 --data-dir .data/relay-server
 ```
 
-The same flow works with the installed binary:
+| Flag | Default | Description |
+|---|---|---|
+| `--port <PORT>` | `6667` | TCP listen port |
+| `--data-dir <PATH>` | `.data/relay-server` | Directory for persistent server identity |
+
+The server prints its PeerId on startup. Clients connect using:
+
+```
+/ip4/<YOUR_IP>/tcp/<PORT>/p2p/<PEER_ID>
+```
+
+For production, run it under systemd or similar. The binary is a single static executable — just copy it to the server.
+
+## Install
+
+From a local checkout:
 
 ```bash
-relay-debug-cli --nickname bot --port 9002 --data-dir .data/bot --dial /ip4/<VPS_PUBLIC_IP>/tcp/9000 --json --send "hello from explicit dial"
+cargo install --path apps/debug-cli
+cargo install --path apps/relay-server
 ```
 
-## Check
+## Development
+
+### Build and test
 
 ```bash
 cargo fmt --all
 cargo check --workspace
 cargo test --workspace
 ```
+
+### Manual two-peer test
+
+For changes to networking, protocol, signing, identity, or CLI behavior:
+
+1. Start two peers on the same machine (different ports) or same LAN
+2. Verify both join `#global`
+3. Verify messages flow both directions
+4. Verify identity persistence with `--data-dir`
+
+### Workspace structure
+
+```
+apps/
+  debug-cli/       Terminal chat client
+  relay-server/    Relay + rendezvous server
+crates/
+  app-services/    Client orchestration layer
+  core-model/      Shared protocol types
+  crypto/          Ed25519 identity and signing
+  network/         libp2p networking
+  room-state/      Room-state reduction
+  storage/         SQLite persistence
+  sync/            History sync types
+docs/
+  architecture.md  System architecture
+  protocol.md      Wire protocol
+  roadmap.md       Project roadmap
+  threat-model.md  Security threat model
+```
+
+### Requirements
+
+- Rust 1.87+
+- Edition 2024
+
+## License
+
+MIT OR Apache-2.0
