@@ -6,3 +6,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+relay-core-model = { path = "../core-model" }
+rusqlite.workspace = true
+thiserror.workspace = true

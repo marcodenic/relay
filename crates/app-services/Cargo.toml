@@ -9,4 +9,6 @@ rust-version.workspace = true
 anyhow.workspace = true
 relay-core-model = { path = "../core-model" }
 relay-network = { path = "../network" }
+relay-storage = { path = "../storage" }
 tokio.workspace = true
+tracing.workspace = true

@@ -95,8 +95,9 @@ mod tests {
     fn event(kind: EventKind, author_pubkey: &[u8], body: &[u8]) -> ChatEvent {
         ChatEvent {
             event_id: "evt-1".to_owned(),
-            room_id: "chat/global/v1".to_owned(),
+            room_id: "#global".to_owned(),
             author_pubkey: author_pubkey.to_vec(),
+            nickname: "tester".to_owned(),
             seq: 1,
             lamport_ts: 1,
             kind,
@@ -125,5 +126,45 @@ mod tests {
             .unwrap();
 
         assert!(state.ops.contains(b"alice".as_slice()));
+    }
+
+    #[test]
+    fn revoke_op_removes_operator() {
+        let mut state = RoomState::default();
+
+        state
+            .apply(&event(EventKind::GrantOp, b"owner", b"alice"))
+            .unwrap();
+        state
+            .apply(&event(EventKind::RevokeOp, b"owner", b"alice"))
+            .unwrap();
+
+        assert!(!state.ops.contains(b"alice".as_slice()));
+    }
+
+    #[test]
+    fn ban_and_unban_updates_banned_set() {
+        let mut state = RoomState::default();
+
+        state
+            .apply(&event(EventKind::Ban, b"owner", b"bob"))
+            .unwrap();
+        assert!(state.banned.contains(b"bob".as_slice()));
+
+        state
+            .apply(&event(EventKind::Unban, b"owner", b"bob"))
+            .unwrap();
+        assert!(!state.banned.contains(b"bob".as_slice()));
+    }
+
+    #[test]
+    fn room_meta_update_sets_title() {
+        let mut state = RoomState::default();
+
+        state
+            .apply(&event(EventKind::RoomMetaUpdate, b"owner", b"General"))
+            .unwrap();
+
+        assert_eq!(state.title.as_deref(), Some("General"));
     }
 }

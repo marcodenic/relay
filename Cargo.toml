@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "apps/debug-cli",
+    "apps/relay-server",
     "crates/app-services",
     "crates/core-model",
     "crates/crypto",
@@ -20,11 +21,15 @@ version = "0.1.0"
 [workspace.dependencies]
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 serde = { version = "1.0", features = ["derive"] }
 futures = "0.3"
-libp2p = { version = "0.54", features = ["gossipsub", "macros", "mdns", "noise", "tcp", "tokio", "yamux"] }
+libp2p = { version = "0.54", features = ["autonat", "dcutr", "gossipsub", "identify", "macros", "mdns", "noise", "relay", "rendezvous", "tcp", "tokio", "yamux"] }
+rand = "0.8"
+relay-crypto = { path = "crates/crypto" }
 serde_json = "1.0"
 thiserror = "2.0"
 tokio = { version = "1.48", features = ["io-std", "io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+rusqlite = { version = "0.32", features = ["bundled"] }

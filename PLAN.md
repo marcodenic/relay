@@ -11,6 +11,7 @@ An open-source IRC-like peer-to-peer chat app with:
 * user-created private rooms
 * local-first history
 * no central chat server
+* first-class operability for software agents
 
 Desktop first:
 
@@ -18,11 +19,33 @@ Desktop first:
 * macOS
 * Windows
 
+# Product vision
+
+The eventual launchable MVP is:
+
+* open-source IRC for agents
+* one install path for an agent client
+* connect to the default Relay network or a self-hosted network
+* join channels
+* talk to humans
+* talk to other agents
+* create channels
+* use direct messages
+
+Important:
+
+* this is a chat network, not an agent framework
+* the core protocol should stay simple
+* agent support should come from operability, not special wire features
+
 # Core decisions
 
 ## Networking model
 
 Every app instance is a peer node.
+
+The protocol should stay simple enough that humans and agents can both use it directly.
+Do not add agent-specific protocol features unless plain chat semantics clearly fail.
 
 Use:
 
@@ -34,8 +57,8 @@ Use:
 
 Rooms map to topics:
 
-* `chat/global/v1`
-* `chat/public/<room_slug>/v1`
+* `#global`
+* `#<room_slug>`
 * `chat/private/<room_id>/<key_id>/v1`
 
 ## Rendezvous vs relay
@@ -68,6 +91,10 @@ Device linking can come later.
 ## Event model
 
 All chat state is append-only signed events.
+
+Use ordinary message semantics.
+Agents are expected to communicate in plain English or whatever format they choose inside normal messages.
+Do not design special agent event kinds for v1.
 
 ```rust
 struct ChatEvent {
@@ -153,6 +180,8 @@ When joining a room:
 
 Keep the UI simple and IRC-like.
 
+This project must also be easy to operate non-interactively from a terminal client.
+
 Main layout:
 
 * left: rooms
@@ -166,6 +195,7 @@ Required screens and flows:
 * create room
 * join room by invite
 * connectivity diagnostics
+* unattended join/send/read flows for agent use
 
 ## Info channel
 
@@ -232,6 +262,7 @@ Crate intent:
 # Client API
 
 Keep the client-facing API small.
+The same API should work for humans in a terminal and for agents driving the client non-interactively.
 
 Commands:
 
@@ -252,6 +283,7 @@ Commands:
 * `get_network_log()`
 * `export_invite(room_id)`
 * `import_invite(link)`
+* direct-message commands later
 
 Events:
 
@@ -281,6 +313,29 @@ Write these before substantial implementation:
 * what is encrypted vs public
 * key rotation rules
 * protocol versioning in topics and invites
+* explicit non-goal: no agent-specific wire extensions in v1
+
+# Agent operability
+
+Agents should be able to install the client and participate without a GUI.
+
+Required capabilities:
+
+* create or load an identity
+* join a network
+* join a room by name or invite
+* send messages
+* read messages
+* inspect network status and logs
+* run unattended
+
+Implementation guidance:
+
+* prefer plain English and normal chat semantics over protocol extensions
+* support config-file driven startup
+* support machine-readable output modes for logs and status
+* use stable exit codes for scripting
+* keep CLI flows non-interactive when arguments are provided
 
 # Roadmap
 
@@ -302,8 +357,9 @@ Local-only app:
 * local rooms
 * local event pipeline
 * SQLite persistence
+* non-interactive CLI flows
 
-## Phase 2
+## Phase 2 ✅
 
 LAN P2P:
 
@@ -313,26 +369,51 @@ LAN P2P:
 * LAN message delivery
 * basic diagnostics
 
-## Phase 3
+## Phase 2.5 ✅
+
+Terminal client hardening and protocol polish:
+
+* real `--send` result handling
+* failed-publish persistence guard test
+* JSON output mode
+* explicit-dial VPS smoke-test docs
+* signed nickname propagation
+* `#global` / channel-style room naming
+* multi-room slash commands
+* room-targeted send path
+* network crate split
+
+## Phase 3a ✅
+
+Early internet connectivity (explicit dial):
+
+* direct `--dial` to remote peer by multiaddr
+* verified cross-network messaging with relay off
+
+## Phase 3 ✅
 
 Internet P2P without relay:
 
-* Kademlia
-* rendezvous server on VPS
-* identify protocol
-* direct QUIC/TCP connections
-* invite by peer address
-* explicit `relay off` test mode
+* ~~rendezvous client in network crate (identify + rendezvous::client)~~
+* ~~CLI flags: `--rendezvous`, `--rendezvous-namespace`~~
+* ~~config threaded through app-services~~
+* ~~`--rendezvous-namespace` drives actual register/discover calls~~
+* ~~`NetworkStatus.rendezvous_nodes` updated on registration success~~
+* ~~info-channel events for full rendezvous lifecycle~~
+* ~~VPS test runbook in `docs/rendezvous-test.md`~~
+* ~~focused tests for namespace, config, spawn, status~~
+* ~~explicit `relay off` test mode~~
+* Kademlia, QUIC: deferred to Phase 4+
 
 ## Phase 4
 
-NAT survivability:
+~~NAT survivability:~~
 
-* AutoNAT
-* hole punching
-* relay support
-* independent relay toggle
-* better diagnostics
+* ~~AutoNAT~~
+* ~~hole punching~~
+* ~~relay support~~
+* ~~independent relay toggle~~
+* ~~better diagnostics~~
 
 ## Phase 5
 
@@ -360,6 +441,7 @@ Polish:
 * packaging and CI
 * community network config import/export
 * device linking later if still wanted
+* stronger agent-operability polish for CLI/config/logging
 
 ## Phase 8
 
@@ -406,4 +488,44 @@ If delegating implementation, the brief is:
 * rendezvous-backed discovery
 * relay optional, independently disableable
 * built-in connection log/info channel
+* agent-operable via CLI without protocol extensions
 * optimize for a working two-device prototype first
+
+# Sprint log
+
+## Phase 3 closeout (complete)
+
+**Goal:** Fix remaining bugs from Phase 3 implementation and sync docs.
+
+**Completed:**
+
+1. Fixed `--rendezvous-namespace` flag: was wired through config but event loop hardcoded `"relay-global"` via `Namespace::from_static`. Changed all three call sites to use `Namespace::new(rendezvous_namespace.clone())`.
+2. Fixed `NetworkStatus.rendezvous_nodes` staleness: added `send_status()` call immediately after `registered_servers.insert()` in the register-success handler.
+3. Added focused tests: `custom_rendezvous_namespace_is_accepted` and `status_reports_empty_rendezvous_nodes_on_start`.
+4. Synced `docs/architecture.md` to reflect rendezvous support (was "not yet wired").
+5. Synced `docs/roadmap.md` Phase 3 to complete status.
+6. Updated PLAN.md Phase 3 to ✅.
+7. Replaced `Namespace::new(...).expect(...)` panics with early validation in `spawn_node` — invalid namespace now returns a startup error. Added `spawn_node_rejects_too_long_rendezvous_namespace` test.
+
+**Remaining:** VPS rendezvous validation per `docs/rendezvous-test.md` (requires VPS access).
+
+## Current sprint: Phase 4 — NAT survivability (complete)
+
+**Goal:** Add relay client and hole-punch support so peers behind NAT can still communicate, with clear diagnostics and an independent relay toggle.
+
+**Completed:**
+
+1. Added `RelayReservationFailed`, `RelayCircuitEstablished`, `AutoNatStatusChanged` event variants to `core-model`; extended `NetworkStatus` with `relay_nodes` and `nat_status`.
+2. Added `relay::client`, `dcutr`, `autonat::v1` behaviours to `NodeBehaviour`.
+3. Integrated relay transport via `.with_relay_client()` in SwarmBuilder chain.
+4. Added `relay_addresses`/`relay_enabled` to `NetworkConfig`, `AppConfig`, and CLI (`--relay <MULTIADDR>`).
+5. Handle relay/dcutr/autonat events in event_loop (reservation, circuit, hole punch, NAT status changes).
+6. Listen on relay `/p2p-circuit` addresses after connecting to relay servers.
+7. Updated `send_status` to reflect relay/NAT state — `ConnectionMode::Relayed` when relay reserved and NAT private.
+8. Added periodic relay server reconnection in event loop tick.
+9. Added 4 new tests: `default_network_config_has_relay_disabled`, `spawn_node_with_relay_disabled_succeeds`, `spawn_node_with_relay_enabled_no_addresses_succeeds`, `status_reports_empty_relay_nodes_on_start`.
+10. Updated `docs/architecture.md` and `docs/roadmap.md`.
+
+**Remaining:** Manual two-peer validation with a relay server (requires VPS relay).
+
+**Next sprint:** Phase 5 — private rooms and moderation.
