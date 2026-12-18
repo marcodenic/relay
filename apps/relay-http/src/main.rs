@@ -1,4 +1,5 @@
 mod api;
+mod channels;
 mod session;
 mod socket;
 #[cfg(test)]
@@ -14,7 +15,7 @@ use clap::Parser;
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
-#[command(about = "Relay HTTP and WebSocket direct messages")]
+#[command(about = "Relay HTTP and WebSocket chat")]
 struct Cli {
     #[arg(long, default_value_t = 8787)]
     port: u16,

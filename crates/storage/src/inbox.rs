@@ -2,7 +2,7 @@
 use super::{Store, StoreError};
 use relay_core_model::ChatEvent;
 use rusqlite::{OptionalExtension, params};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 use thiserror::Error;
 
 pub struct Inbox(Store);
@@ -31,6 +31,7 @@ pub struct Delivery {
     pub id: i64,
     pub event_id: String,
     pub sender: String,
+    pub channel: Option<String>,
     pub sender_key: Vec<u8>,
     pub body: Vec<u8>,
     pub reply_to: Option<i64>,
@@ -59,6 +60,16 @@ impl Inbox {
             retry_key TEXT,
             UNIQUE(sender, retry_key)
         );
+        CREATE TABLE IF NOT EXISTS channel_members (
+            channel TEXT NOT NULL,
+            member BLOB NOT NULL,
+            since INTEGER NOT NULL,
+            PRIMARY KEY(channel, member)
+        );
+        -- Channels use an empty recipient instead of a 32-byte DM key.
+        CREATE VIEW IF NOT EXISTS channel_messages AS
+            SELECT id, room_id AS channel, sender FROM deliveries
+            JOIN events USING(event_id) WHERE recipient=X'';
         CREATE INDEX IF NOT EXISTS replies ON deliveries(reply_to);
         CREATE INDEX IF NOT EXISTS inbox_by_recipient ON deliveries(recipient, id);
         ",
@@ -98,21 +109,90 @@ impl Inbox {
         Ok(())
     }
 
-    /// Releasing a nickname removes its private inbox. Already delivered messages
-    /// remain in the other participant's inbox until their own lease ends.
+    pub fn rename(&self, digest: &[u8], name: &str) -> Result<(), InboxError> {
+        self.0.conn.execute(
+            "UPDATE accounts SET name=? WHERE digest=?",
+            params![name, digest],
+        )?;
+        Ok(())
+    }
+
+    pub fn channels(&self) -> Result<Vec<(String, usize)>, InboxError> {
+        let mut q = self
+            .0
+            .conn
+            .prepare("SELECT channel, COUNT(*) FROM channel_members GROUP BY channel")?;
+        Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn members(&self, channel: &str) -> Result<HashSet<Vec<u8>>, InboxError> {
+        let mut q = self
+            .0
+            .conn
+            .prepare("SELECT member FROM channel_members WHERE channel=?")?;
+        Ok(q.query_map([channel], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn joined(&self, member: &[u8]) -> Result<Vec<String>, InboxError> {
+        let mut q = self
+            .0
+            .conn
+            .prepare("SELECT channel FROM channel_members WHERE member=? ORDER BY channel")?;
+        Ok(q.query_map([member], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn join(&self, member: &[u8], channel: &str) -> Result<(), InboxError> {
+        self.0.conn.execute(
+            "INSERT OR IGNORE INTO channel_members(channel, member, since)
+             SELECT ?, ?, COALESCE(MAX(id),0) FROM deliveries",
+            params![channel, member],
+        )?;
+        Ok(())
+    }
+
+    pub fn part(&mut self, member: &[u8], channel: &str) -> Result<(), InboxError> {
+        let tx = self.0.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM channel_members WHERE member=? AND channel=?",
+            params![member, channel],
+        )?;
+        Self::prune(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn prune(tx: &rusqlite::Transaction<'_>) -> Result<(), InboxError> {
+        tx.execute(
+            "DELETE FROM deliveries WHERE id IN (
+            SELECT id FROM channel_messages m WHERE NOT EXISTS (
+                SELECT 1 FROM channel_members c WHERE c.channel=m.channel AND c.since<m.id
+            ))",
+            [],
+        )?;
+        tx.execute("DELETE FROM events WHERE NOT EXISTS (SELECT 1 FROM deliveries WHERE deliveries.event_id=events.event_id)",[])?;
+        Ok(())
+    }
+
     pub fn release(&mut self, digest: &[u8], recipient: &[u8]) -> Result<(), InboxError> {
         let tx = self.0.conn.transaction()?;
         tx.execute("DELETE FROM accounts WHERE digest=?1", [digest])?;
+        tx.execute("DELETE FROM channel_members WHERE member=?", [recipient])?;
         tx.execute("DELETE FROM deliveries WHERE recipient=?1", [recipient])?;
-        tx.execute("DELETE FROM events WHERE NOT EXISTS (SELECT 1 FROM deliveries WHERE deliveries.event_id=events.event_id)",[])?;
+        Self::prune(&tx)?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn read(&self, recipient: &[u8], after: i64) -> Result<Vec<Delivery>, InboxError> {
         let mut query = self.0.conn.prepare(
-            "SELECT id, event_id, nickname, body, reply_to, author_pubkey FROM deliveries
-             JOIN events USING(event_id) WHERE recipient=?1 AND id>?2 ORDER BY id LIMIT 50",
+            "SELECT id, event_id, nickname, body, reply_to, author_pubkey, room_id FROM deliveries
+             JOIN events USING(event_id) WHERE id>?2 AND recipient IN (?1,X'')
+             AND (recipient=?1 OR (sender<>?1 AND EXISTS (
+                 SELECT 1 FROM channel_members c WHERE c.channel=room_id AND c.member=?1 AND id>c.since
+             ))) ORDER BY id LIMIT 50",
         )?;
         let rows = query.query_map(params![recipient, after], |row| {
             Ok(Delivery {
@@ -122,6 +202,7 @@ impl Inbox {
                 body: row.get(3)?,
                 reply_to: row.get(4)?,
                 sender_key: row.get(5)?,
+                channel: Some(row.get::<_, String>(6)?).filter(|r| r.starts_with('#')),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -137,13 +218,17 @@ impl Inbox {
         let tx = self.0.conn.unchecked_transaction()?;
         if let Some(key) = retry_key {
             let prior = tx.query_row(
-                "SELECT id, event_id, body, reply_to, recipient FROM deliveries JOIN events USING(event_id)
+                "SELECT id, event_id, body, reply_to, recipient, room_id FROM deliveries JOIN events USING(event_id)
                  WHERE sender=?1 AND retry_key=?2",
                 params![event.author_pubkey,key],
-                |r| Ok((r.get(0)?,r.get(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Vec<u8>>(4)?)),
+                |r| Ok((r.get(0)?,r.get(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Vec<u8>>(4)?,r.get::<_,String>(5)?)),
             ).optional()?;
-            if let Some((id, event_id, body, reply, target)) = prior {
-                if body != event.body || reply_to != reply || recipient != target {
+            if let Some((id, event_id, body, reply, target, room)) = prior {
+                if body != event.body
+                    || reply_to != reply
+                    || recipient != target
+                    || room != event.room_id
+                {
                     return Err(InboxError::Conflict);
                 }
                 return Ok((id, event_id));
@@ -151,8 +236,12 @@ impl Inbox {
         }
         if let Some(id) = reply_to {
             let valid: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM deliveries WHERE id=?1 AND recipient=?2 AND sender=?3)",
-                params![id, event.author_pubkey,recipient],
+                "SELECT EXISTS(SELECT 1 FROM deliveries JOIN events USING(event_id)
+                 WHERE id=?1 AND room_id=?4 AND (
+                    (recipient=?2 AND sender=?3) OR
+                    (recipient=X'' AND sender<>?2 AND EXISTS(
+                        SELECT 1 FROM channel_members WHERE channel=?4 AND member=?2 AND since<?1))))",
+                params![id, event.author_pubkey,recipient,event.room_id],
                 |r| r.get(0),
             )?;
             if !valid {
@@ -170,11 +259,10 @@ impl Inbox {
     }
 
     pub fn next_sequence(&self) -> Result<u64, InboxError> {
-        Ok(self
-            .0
-            .conn
-            .query_row("SELECT COALESCE(MAX(id),0)+1 FROM deliveries", [], |r| {
-                r.get(0)
-            })?)
+        Ok(self.0.conn.query_row(
+            "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='deliveries'),0)+1",
+            [],
+            |r| r.get(0),
+        )?)
     }
 }

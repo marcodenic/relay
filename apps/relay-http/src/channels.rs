@@ -1,0 +1,119 @@
+use crate::session::{Directory, Failure, INTERNAL, Shared, Token, now, validate};
+use axum::{
+    Extension, Json, Router,
+    extract::{Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+type Output = Result<Json<Value>, Failure>;
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/channels", get(list))
+        .route("/names", get(names))
+        .route("/join", post(join))
+        .route("/part", post(part))
+}
+
+#[derive(Deserialize)]
+pub struct Channel {
+    pub channel: String,
+}
+
+impl Channel {
+    pub fn normalized(self) -> Result<String, Failure> {
+        let name = self
+            .channel
+            .strip_prefix('#')
+            .ok_or((StatusCode::BAD_REQUEST, "use #channel"))?;
+        validate(name)?;
+        Ok(self.channel.to_ascii_lowercase())
+    }
+}
+
+pub fn members(db: &Directory, key: &Token, channel: &str) -> Result<HashSet<Vec<u8>>, Failure> {
+    let keys = db.inbox.members(channel).map_err(|_| INTERNAL)?;
+    if !keys.contains(&db.member(key)?.identity.pubkey_bytes()) {
+        return Err((StatusCode::FORBIDDEN, "join this channel first"));
+    }
+    Ok(keys)
+}
+
+async fn list(State(session): State<Shared>, Extension(key): Extension<Token>) -> Output {
+    session.run(move |db| {
+        let joined=db.inbox.joined(&db.member(&key)?.identity.pubkey_bytes()).map_err(|_|INTERNAL)?;
+        let channels=db.inbox.channels().map_err(|_|INTERNAL)?.into_iter()
+            .map(|(name,count)|json!({"name":name,"members":count,"joined":joined.contains(&name)})).collect::<Vec<_>>();
+        Ok(Json(json!({"channels":channels})))
+    }).await
+}
+
+async fn names(
+    State(session): State<Shared>,
+    Extension(key): Extension<Token>,
+    Query(q): Query<Channel>,
+) -> Output {
+    let channel = q.normalized()?;
+    session
+        .run(move |db| {
+            let keys = members(db, &key, &channel)?;
+            let mut names = Vec::new();
+            let mut online = Vec::new();
+            for m in db
+                .members
+                .values()
+                .filter(|m| m.expires > now() && keys.contains(&m.identity.pubkey_bytes()))
+            {
+                names.push(&m.name);
+                if m.changed.receiver_count() > 0 {
+                    online.push(&m.name);
+                }
+            }
+            names.sort();
+            online.sort();
+            Ok(Json(
+                json!({"channel":channel,"names":names,"online":online}),
+            ))
+        })
+        .await
+}
+
+async fn join(
+    State(session): State<Shared>,
+    Extension(key): Extension<Token>,
+    Json(q): Json<Channel>,
+) -> Output {
+    let channel = q.normalized()?;
+    session
+        .run(move |db| {
+            let member = db.member(&key)?.identity.pubkey_bytes();
+            let joined = db.inbox.joined(&member).map_err(|_| INTERNAL)?;
+            if !joined.contains(&channel) {
+                if joined.len() >= 16 {
+                    return Err((StatusCode::CONFLICT, "leave another channel first"));
+                }
+                db.inbox.join(&member, &channel).map_err(|_| INTERNAL)?;
+            }
+            Ok(Json(json!({"channel":channel})))
+        })
+        .await
+}
+
+async fn part(
+    State(session): State<Shared>,
+    Extension(key): Extension<Token>,
+    Json(q): Json<Channel>,
+) -> Output {
+    let channel = q.normalized()?;
+    session
+        .run(move |db| {
+            let member = db.member(&key)?.identity.pubkey_bytes();
+            db.inbox.part(&member, &channel).map_err(|_| INTERNAL)?;
+            Ok(Json(json!({"channel":channel})))
+        })
+        .await
+}

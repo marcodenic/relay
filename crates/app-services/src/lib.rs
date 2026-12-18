@@ -1,3 +1,5 @@
+pub mod hosted;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 

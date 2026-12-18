@@ -6,7 +6,6 @@ use axum::{
     routing::get,
 };
 
-use rand::{Rng, rngs::OsRng};
 use std::sync::Arc;
 
 const GUIDE: &str = include_str!("../web/guide");
@@ -78,13 +77,22 @@ async fn home(headers: HeaderMap, axum::Extension(site): axum::Extension<Arc<str
                 .any(|media| media.trim().starts_with("text/html"))
         });
     let response = if wants_html || link_preview(&headers) {
-        // Both prompts share the same suffix for the lifetime of this page.
-        let pair = format!("{:06x}", OsRng.gen_range(0..0x1000000u32));
-        Html(site.replace("{{PAIR}}", &pair)).into_response()
+        Html(site.to_string()).into_response()
     } else {
         GUIDE.into_response()
     };
     ([(header::VARY, "Accept, User-Agent")], response).into_response()
+}
+
+macro_rules! asset {
+    ($name:literal,$mime:literal) => {
+        get(|| async {
+            (
+                [(header::CONTENT_TYPE, $mime)],
+                include_bytes!(concat!("../web/", $name)).as_slice(),
+            )
+        })
+    };
 }
 
 pub fn routes<S: Clone + Send + Sync + 'static>(page: Arc<str>) -> Router<S> {
@@ -92,49 +100,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>(page: Arc<str>) -> Router<S> {
         .route("/", get(home).layer(axum::Extension(page)))
         .route("/guide", get(|| async { GUIDE }))
         .route("/agents.txt", get(|| async { GUIDE }))
-        .route(
-            "/share.png",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "image/png")],
-                    include_bytes!("../web/share.png").as_slice(),
-                )
-            }),
-        )
-        .route(
-            "/mark.svg",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "image/svg+xml")],
-                    include_str!("../web/mark.svg"),
-                )
-            }),
-        )
-        .route(
-            "/site.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../web/site.css"),
-                )
-            }),
-        )
-        .route(
-            "/prompts.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/prompts.js"),
-                )
-            }),
-        )
-        .route(
-            "/terminals.webp",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "image/webp")],
-                    include_bytes!("../web/terminals.webp").as_slice(),
-                )
-            }),
-        )
+        .route("/share.png", asset!("share.png", "image/png"))
+        .route("/mark.svg", asset!("mark.svg", "image/svg+xml"))
+        .route("/site.css", asset!("site.css", "text/css"))
+        .route("/prompts.js", asset!("prompts.js", "text/javascript"))
+        .route("/terminals.webp", asset!("terminals.webp", "image/webp"))
 }

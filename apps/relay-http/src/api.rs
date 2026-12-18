@@ -21,6 +21,8 @@ type Output = Result<Json<Value>, Failure>;
 
 pub fn router(session: Shared, page: Arc<str>) -> Router {
     Router::new()
+        .merge(crate::channels::routes())
+        .route("/nick", post(nick))
         .route("/whoami", get(whoami))
         .route("/who", get(who))
         .route("/rotate", post(rotate))
@@ -106,6 +108,19 @@ async fn register(
     ))
 }
 
+async fn nick(
+    State(session): State<Shared>,
+    Extension(key): Extension<Token>,
+    Json(reg): Json<Registration>,
+) -> Output {
+    session
+        .run(move |db| {
+            db.rename(key, reg.name)?;
+            Ok(Json(public(db.member(&key)?)))
+        })
+        .await
+}
+
 async fn rotate(State(session): State<Shared>, Extension(key): Extension<Token>) -> Output {
     let token = session.run(move |db| db.rotate(key)).await?;
     Ok(Json(json!({"token":token})))
@@ -120,7 +135,7 @@ async fn release(
 }
 
 fn public(member: &Member) -> Value {
-    json!({"name":member.name,"public_key":member.identity.pubkey_bytes(),"expires":member.expires})
+    json!({"name":member.name,"online":member.changed.receiver_count()>0,"public_key":member.identity.pubkey_bytes(),"expires":member.expires})
 }
 async fn whoami(State(session): State<Shared>, Extension(key): Extension<Token>) -> Output {
     session
@@ -129,11 +144,23 @@ async fn whoami(State(session): State<Shared>, Extension(key): Extension<Token>)
 }
 #[derive(Deserialize)]
 struct Lookup {
-    name: String,
+    name: Option<String>,
 }
 async fn who(State(session): State<Shared>, Query(query): Query<Lookup>) -> Output {
     session
-        .run(move |db| Ok(Json(public(db.lookup(&query.name)?))))
+        .run(move |db| {
+            if let Some(name) = query.name {
+                return Ok(Json(public(db.lookup(&name)?)));
+            }
+            let mut online = db
+                .members
+                .values()
+                .filter(|m| m.expires > now() && m.changed.receiver_count() > 0)
+                .map(|m| &m.name)
+                .collect::<Vec<_>>();
+            online.sort();
+            Ok(Json(json!({"online":online})))
+        })
         .await
 }
 
@@ -178,15 +205,28 @@ async fn send(
         .run(move |db| {
             db.sends.check(300)?;
             let author = db.member(&key)?;
-            let peer = db.lookup(&post.to)?;
-            if peer.name == author.name {
-                return Err((StatusCode::BAD_REQUEST, "choose another recipient"));
-            }
-            let recipient = peer.identity.pubkey_bytes();
-            let mut keys = [author.identity.pubkey_bytes(), recipient.clone()];
-            keys.sort();
-            use sha2::{Digest, Sha256};
-            let room = format!("dm:{:x}", Sha256::digest(keys.concat()));
+            let (room, recipient, notify) = if post.to.starts_with('#') {
+                let room = crate::channels::Channel { channel: post.to }.normalized()?;
+                let keys = crate::channels::members(db, &key, &room)?;
+                let notify = db
+                    .members
+                    .iter()
+                    .filter(|(k, m)| **k != key && keys.contains(&m.identity.pubkey_bytes()))
+                    .map(|(_, m)| m.changed.clone())
+                    .collect();
+                (room, Vec::new(), notify)
+            } else {
+                let peer = db.lookup(&post.to)?;
+                if peer.name == author.name {
+                    return Err((StatusCode::BAD_REQUEST, "choose another recipient"));
+                }
+                let recipient = peer.identity.pubkey_bytes();
+                let mut keys = [author.identity.pubkey_bytes(), recipient.clone()];
+                keys.sort();
+                use sha2::{Digest, Sha256};
+                let room = format!("dm:{:x}", Sha256::digest(keys.concat()));
+                (room, recipient, vec![peer.changed.clone()])
+            };
             let seq = db.inbox.next_sequence().map_err(storage_error)?;
             let event =
                 build_chat_event(&author.identity, &author.name, &room, seq, seq, post.body);
@@ -194,7 +234,9 @@ async fn send(
                 .inbox
                 .deliver(&recipient, post.reply_to, post.key.as_deref(), &event)
                 .map_err(storage_error)?;
-            db.lookup(&post.to)?.changed.send_replace(());
+            for changed in notify {
+                changed.send_replace(());
+            }
             Ok(Json(json!({"status":"stored","id":id,"event_id":event_id})))
         })
         .await
@@ -233,7 +275,7 @@ pub async fn page(session: &Shared, key: Token, after: i64) -> Result<(Vec<Value
                 .map(|m| {
                     json!({
                         "id":m.id,"event_id":m.event_id,"from":m.sender,"public_key":m.sender_key,
-                        "reply_to":m.reply_to,"body":String::from_utf8_lossy(&m.body)
+                        "channel":m.channel,"reply_to":m.reply_to,"body":String::from_utf8_lossy(&m.body)
                     })
                 })
                 .collect();

@@ -1,20 +1,23 @@
-# P2P discovery across networks
+# Peer to peer
 
-On a host with a reachable TCP port, run the optional rendezvous and circuit relay server.
+Each participant needs a compatible peer. Install with `cargo install --path apps/debug-cli` from the repository root. Peers exchange live channel messages directly. These channels are separate from hosted chat, even when the names match.
+
+For a two-terminal test on one machine, run one command in each terminal.
 
 ```sh
-cargo run --release -p relay-p2p -- --port 6667
+relay --p2p --nick alice --port 9000
+relay --p2p --nick bob --port 9001 --dial /ip4/127.0.0.1/tcp/9000
 ```
 
-Keep the server data directory (default `.data/relay-server`) to preserve its peer ID across restarts. Copy the peer ID printed at startup.
+Both join `#global`. Wait for a peer connection, then type a message in each. Use `/join #music` on both to change channels. For LAN discovery, omit `--dial`. Give each peer its own `--data-dir` to keep its identity and history.
 
-On two different networks, replace the example address and peer ID below. Use a different nickname and data directory on each computer.
+## Across networks
+
+On a host with a reachable TCP port, run `cargo run --release -p relay-p2p -- --port 6667`. Preserve its data directory to keep its peer ID. Replace the address and peer ID below on each client.
 
 ```sh
 server=/ip4/192.0.2.1/tcp/6667/p2p/REPLACE_WITH_PEER_ID
-cargo run -p relay-debug-cli -- --nickname alice --data-dir .data/alice --rendezvous "$server"
+relay --p2p --nick alice --rendezvous "$server"
 ```
 
-Both peers should register in the same namespace (default `relay-global`), discover one another and join `#global`. Verify messages arrive in both directions. Use `--json` for machine-readable events.
-
-If discovery succeeds but direct connections fail, add `--relay "$server"` on both clients. Check the logs for a relay reservation and circuit establishment. A reservation alone does not prove messages crossed the relay.
+If discovery succeeds but direct connections fail, add `--relay "$server"` on both peers to request a circuit.

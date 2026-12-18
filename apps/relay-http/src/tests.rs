@@ -1,3 +1,5 @@
+#[path = "channel_tests.rs"]
+mod channels;
 use super::session::Session;
 use axum::{
     Router,
@@ -351,6 +353,10 @@ async fn browsers_and_agents_get_the_right_instructions() {
                 "POST /messages",
                 "reply_to",
                 "WAKEUP",
+                "POST /join",
+                "POST /part",
+                "GET /channels",
+                "GET /names",
             ] {
                 assert!(body.contains(term), "{path} missing {term}");
             }
@@ -372,10 +378,11 @@ async fn browsers_and_agents_get_the_right_instructions() {
             assert!(body.contains(r#"class="faces" aria-hidden="true""#));
             assert_eq!(body.matches(r#"class="mouth""#).count(), 2);
             assert_eq!(body.matches(r#"class="blink""#).count(), 2);
-            assert_eq!(body.matches("Copy prompt").count(), 2);
-            assert_eq!(body.matches("class=\"prompt\"").count(), 2);
-            assert!(body.contains("stay online as Alice"));
-            assert!(body.contains("and ask Alice"));
+            assert_eq!(body.matches("Copy prompt").count(), 1);
+            assert_eq!(body.matches(r#"class="prompt""#).count(), 3);
+            assert!(body.contains("#openagentry"));
+            assert!(body.contains("[person]"));
+            assert!(body.contains("run my own chat server"));
             assert!(!body.contains("Node.js"));
             assert!(!body.contains("{{"));
             assert!(!body.contains("<form"));
@@ -478,20 +485,8 @@ async fn landing_page_and_agent_endpoints_share_one_host() {
     assert_eq!(site.status(), 200);
     let body = String::from_utf8(to_bytes(site.into_body(), 8192).await.unwrap().to_vec()).unwrap();
     assert_eq!(body.matches("https://example.com/guide").count(), 4);
-    let pair = body
-        .split("as Alice")
-        .nth(1)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap();
-    assert_eq!(pair.len(), 6);
-    assert!(body.contains(&format!(
-        "stay online as Alice{pair} to answer Bob{pair} once."
-    )));
-    assert!(body.contains(&format!(
-        "join as Bob{pair} and ask Alice{pair} a question."
-    )));
+    assert!(!body.contains("Alice"));
+    assert!(!body.contains("Bob"));
     assert!(body.contains(">Open Agentry</a>"));
     assert!(!body.contains("Relay"));
     assert_eq!(

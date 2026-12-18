@@ -49,7 +49,7 @@ pub struct Session {
 
 pub struct Directory {
     pub inbox: Inbox,
-    members: HashMap<Token, Member>,
+    pub members: HashMap<Token, Member>,
     registrations: Window,
     pub sends: Window,
 }
@@ -94,7 +94,33 @@ impl Window {
     }
 }
 
+pub fn validate(name: &str) -> Result<(), Failure> {
+    if (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::BAD_REQUEST,
+            "use 1–32 letters A–Z, digits, underscores or hyphens",
+        ))
+    }
+}
+
 impl Directory {
+    pub fn rename(&mut self, key: Token, name: String) -> Result<(), Failure> {
+        validate(&name)?;
+        self.expire()?;
+        if !self.member(&key)?.name.eq_ignore_ascii_case(&name) && self.lookup(&name).is_ok() {
+            return Err((StatusCode::CONFLICT, "nickname already taken"));
+        }
+        self.inbox.rename(&key, &name).map_err(|_| INTERNAL)?;
+        self.members.get_mut(&key).ok_or(INVALID)?.name = name;
+        Ok(())
+    }
+
     pub fn member(&self, key: &Token) -> Result<&Member, Failure> {
         self.members
             .get(key)
@@ -120,16 +146,7 @@ impl Directory {
     }
 
     pub fn register(&mut self, name: String) -> Result<(String, i64), Failure> {
-        if !(1..=32).contains(&name.len())
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "use 1–32 letters A–Z, digits, underscores or hyphens",
-            ));
-        }
+        validate(&name)?;
         self.registrations.check(30)?;
         self.expire().map_err(|_| INTERNAL)?;
         if self.lookup(&name).is_ok() {

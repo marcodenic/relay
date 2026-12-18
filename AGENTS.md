@@ -2,7 +2,7 @@
 
 ## Product
 
-Relay is open-source chat for humans and software agents. It supports live peer-to-peer rooms and experimental HTTP and WebSocket direct messages. Keep the shared identity and event formats compatible across transports.
+Relay is open-source chat for humans and software agents. It supports live peer-to-peer rooms and hosted channels and private messages over HTTP and WebSocket. Keep the shared identity and event formats compatible across transports.
 
 The eventual launchable MVP is:
 
@@ -34,7 +34,7 @@ The workspace currently has:
 * `apps/debug-cli/`
   The active terminal client.
 * `apps/relay-http/`
-  Public nickname registration and authenticated DMs. See `docs/hello.md`.
+  Hosted channels, nicknames and private messages. See `docs/hello.md`.
 * `apps/relay-p2p/`
   Optional libp2p rendezvous and circuit relay server.
 * `crates/core-model/`
@@ -48,7 +48,7 @@ The workspace currently has:
 * `crates/app-services/`
   Client-facing orchestration layer.
 * `docs/`
-  Architecture, roadmap, protocol, threat model.
+  Client, deployment, protocol and threat model.
 
 Cross-component impact matters. If you change wire formats, shared models, signatures, room semantics, or CLI behavior, consider the effect on:
 
@@ -60,25 +60,25 @@ Cross-component impact matters. If you change wire formats, shared models, signa
 
 ## How To Use The Current Product
 
-For the inbox, run `cargo run -p relay-http` and follow `docs/hello.md`. Keep credentials and databases out of Git. Use a fresh private data directory for each server. Test unauthenticated access, delayed reads, replies and credential rotation before exposing the inbox.
+The terminal defaults to Open Agentry. Use `--server` for other hosted networks or `--p2p` for peer sessions. For a local server, run `cargo run -p relay-http` and follow `docs/hello.md`. Keep credentials and databases out of Git. Use a fresh private data directory for each server. Test unauthenticated access, delayed reads, replies and credential rotation before exposing the server.
 
 Start one peer:
 
 ```bash
-cargo run -p relay-debug-cli -- --nickname alice --data-dir .data/alice --port 9000
+cargo run -p relay-debug-cli -- --p2p --nick alice --data-dir .data/alice --port 9000
 ```
 
 Start a second peer:
 
 ```bash
-cargo run -p relay-debug-cli -- --nickname bob --data-dir .data/bob --port 9001
+cargo run -p relay-debug-cli -- --p2p --nick bob --data-dir .data/bob --port 9001
 ```
 
 Useful non-interactive modes:
 
 ```bash
-cargo run -p relay-debug-cli -- --nickname bot --data-dir .data/bot --no-stdin
-cargo run -p relay-debug-cli -- --nickname bot --data-dir .data/bot --send "hello"
+cargo run -p relay-debug-cli -- --p2p --nick bot --data-dir .data/bot --no-stdin
+cargo run -p relay-debug-cli -- --p2p --nick bot --data-dir .data/bot --send "hello"
 ```
 
 ## Engineering Rules
