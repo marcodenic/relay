@@ -1,9 +1,10 @@
-use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::rngs::OsRng;
+use rand::{Rng, rngs::OsRng};
+use relay_core_model::{ChatEvent, EventKind};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -30,6 +31,13 @@ impl Identity {
         }
     }
 
+    /// Restore the signing identity from a private storage backend.
+    pub fn from_secret_key_bytes(bytes: &[u8; 32]) -> Self {
+        Self {
+            signing_key: SigningKey::from_bytes(bytes),
+        }
+    }
+
     /// Load an identity from a JSON file, or generate and save a new one.
     pub fn load_or_create(path: &Path) -> Result<Self, IdentityError> {
         if path.exists() {
@@ -40,9 +48,7 @@ impl Identity {
                 .secret
                 .try_into()
                 .map_err(|_| IdentityError::InvalidKeyLength)?;
-            Ok(Self {
-                signing_key: SigningKey::from_bytes(&bytes),
-            })
+            Ok(Self::from_secret_key_bytes(&bytes))
         } else {
             let identity = Self::generate();
             identity.save(path)?;
@@ -51,7 +57,7 @@ impl Identity {
     }
 
     /// Save this identity to a JSON file.
-    pub fn save(&self, path: &Path) -> Result<(), IdentityError> {
+    fn save(&self, path: &Path) -> Result<(), IdentityError> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(IdentityError::Io)?;
         }
@@ -59,7 +65,17 @@ impl Identity {
             secret: self.signing_key.to_bytes().to_vec(),
         };
         let data = serde_json::to_string_pretty(&stored).map_err(IdentityError::Serialize)?;
-        fs::write(path, data).map_err(IdentityError::Io)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(path)
+            .and_then(|mut f| f.write_all(data.as_bytes()))
+            .map_err(IdentityError::Io)?;
         Ok(())
     }
 
@@ -119,52 +135,35 @@ pub enum SignatureError {
     VerificationFailed,
 }
 
-// ---------------------------------------------------------------------------
-// Invite tokens (unchanged)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InviteToken {
-    pub room_id: String,
-    pub secret: String,
+/// Both transports sign the same envelope. An event ID must survive retries
+/// and must be unique even when a short-lived sender resets its sequence.
+pub fn build_chat_event(
+    identity: &Identity,
+    nickname: &str,
+    room_id: &str,
+    seq: u64,
+    lamport_ts: u64,
+    text: String,
+) -> ChatEvent {
+    let mut chat_event = ChatEvent {
+        event_id: format!("{:032x}", OsRng.r#gen::<u128>()),
+        room_id: room_id.to_owned(),
+        author_pubkey: identity.pubkey_bytes(),
+        nickname: nickname.to_owned(),
+        seq,
+        lamport_ts,
+        kind: EventKind::Message,
+        body: text.into_bytes(),
+        signature: Vec::new(),
+    };
+    let data = chat_event.signable_bytes();
+    chat_event.signature = identity.sign(&data);
+    chat_event
 }
 
-impl InviteToken {
-    pub fn parse(raw: &str) -> Result<Self, InviteError> {
-        let payload = raw
-            .strip_prefix("room://")
-            .ok_or(InviteError::MissingScheme)?;
-        let (room_id, secret) = payload.split_once('#').ok_or(InviteError::MissingSecret)?;
-
-        if room_id.is_empty() {
-            return Err(InviteError::MissingRoomId);
-        }
-
-        if secret.is_empty() {
-            return Err(InviteError::MissingSecret);
-        }
-
-        Ok(Self {
-            room_id: room_id.to_owned(),
-            secret: secret.to_owned(),
-        })
-    }
-}
-
-impl fmt::Display for InviteToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "room://{}#{}", self.room_id, self.secret)
-    }
-}
-
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum InviteError {
-    #[error("invite must start with room://")]
-    MissingScheme,
-    #[error("invite must include a room id")]
-    MissingRoomId,
-    #[error("invite must include a secret fragment")]
-    MissingSecret,
+pub fn verify_chat_event(event: &ChatEvent) -> bool {
+    let data = event.signable_bytes();
+    verify(&event.author_pubkey, &data, &event.signature).is_ok()
 }
 
 #[cfg(test)]
@@ -172,18 +171,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_invite_tokens() {
-        let invite = InviteToken::parse("room://abc#shh").unwrap();
-
-        assert_eq!(invite.room_id, "abc");
-        assert_eq!(invite.secret, "shh");
-        assert_eq!(invite.to_string(), "room://abc#shh");
-    }
-
-    #[test]
-    fn rejects_invalid_invites() {
-        let err = InviteToken::parse("not-an-invite").unwrap_err();
-        assert_eq!(err, InviteError::MissingScheme);
+    fn restarted_sender_does_not_reuse_message_ids() {
+        let id = Identity::generate();
+        let send = || build_chat_event(&id, "bob", "#global", 1, 1, "hello".into());
+        let first = send();
+        let second = send();
+        assert_ne!(first.event_id, second.event_id);
+        assert!(verify_chat_event(&first) && verify_chat_event(&second));
     }
 
     #[test]

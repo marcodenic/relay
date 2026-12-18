@@ -1,3 +1,5 @@
+pub mod inbox;
+
 use std::path::Path;
 
 use relay_core_model::{ChatEvent, EventKind};
@@ -45,8 +47,8 @@ impl Store {
         Ok(Self { conn })
     }
 
-    /// Open an in-memory database (useful for tests).
-    pub fn open_memory() -> Result<Self, StoreError> {
+    #[cfg(test)]
+    fn open_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self { conn })
@@ -81,10 +83,10 @@ impl Store {
              FROM (
                  SELECT * FROM events
                  WHERE room_id = ?1
-                 ORDER BY lamport_ts DESC, seq DESC
+                 ORDER BY lamport_ts DESC, seq DESC, event_id DESC
                  LIMIT ?2
              )
-             ORDER BY lamport_ts ASC, seq ASC",
+             ORDER BY lamport_ts ASC, seq ASC, event_id ASC",
         )?;
 
         let rows = stmt.query_map(params![room_id, limit as i64], |row| {
@@ -293,6 +295,24 @@ mod tests {
         assert_eq!(store.recent_events("room-a", 10).unwrap().len(), 1);
         assert_eq!(store.recent_events("room-b", 10).unwrap().len(), 1);
         assert_eq!(store.recent_events("room-c", 10).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn history_breaks_clock_ties_by_event_id_before_truncating() {
+        let store = Store::open_memory().unwrap();
+        for id in ["b", "a", "c"] {
+            store
+                .insert_event(&test_event(id, "room", 1, 1, "test"))
+                .unwrap();
+        }
+        let events = store.recent_events("room", 2).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| e.event_id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "c"]
+        );
     }
 
     #[test]

@@ -4,23 +4,21 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use libp2p::swarm::SwarmEvent;
-use libp2p::{Multiaddr, PeerId, autonat, gossipsub, relay, rendezvous};
+use libp2p::{PeerId, autonat, gossipsub, relay, rendezvous};
 use relay_core_model::{
     ChatEvent, ConnectionMode, NetworkEvent, NetworkEventDetail, NetworkStatus, SendOutcome,
 };
-use relay_crypto::Identity;
+use relay_crypto::{Identity, verify_chat_event};
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 
-use crate::message::{
-    decode_room_message, publish_outbound_message, reply_with_send_outcome, verify_chat_event,
-};
+use crate::message::{decode_room_message, publish_outbound_message, reply_with_send_outcome};
 use crate::{NetworkCommand, NetworkConfig, NodeBehaviourEvent, OutboundMessage};
 
 /// Monotonic sequence counter shared inside the event loop.
 static SEQ_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn next_event(detail: NetworkEventDetail) -> NetworkEvent {
+pub(super) fn next_event(detail: NetworkEventDetail) -> NetworkEvent {
     NetworkEvent {
         sequence: SEQ_COUNTER.fetch_add(1, Ordering::Relaxed) + 1,
         detail,
@@ -63,21 +61,31 @@ fn nat_status_label(status: &autonat::v1::NatStatus) -> String {
     }
 }
 
+pub(super) struct Channels {
+    pub(super) status_tx: watch::Sender<NetworkStatus>,
+    pub(super) log_tx: mpsc::Sender<NetworkEvent>,
+    pub(super) msg_out_rx: mpsc::Receiver<OutboundMessage>,
+    pub(super) msg_in_tx: mpsc::Sender<crate::RoomMessage>,
+    pub(super) event_out_tx: mpsc::Sender<ChatEvent>,
+    pub(super) cmd_rx: mpsc::Receiver<NetworkCommand>,
+}
+
 pub(crate) async fn run_event_loop(
     mut swarm: libp2p::Swarm<crate::NodeBehaviour>,
     config: NetworkConfig,
     identity: Identity,
     initial_topic: gossipsub::IdentTopic,
-    status_tx: watch::Sender<NetworkStatus>,
-    log_tx: mpsc::Sender<NetworkEvent>,
-    mut msg_out_rx: mpsc::Receiver<OutboundMessage>,
-    msg_in_tx: mpsc::Sender<crate::RoomMessage>,
-    event_out_tx: mpsc::Sender<ChatEvent>,
-    mut cmd_rx: mpsc::Receiver<NetworkCommand>,
-    rendezvous_peers: Vec<(PeerId, Multiaddr)>,
-    rendezvous_ns: Option<rendezvous::Namespace>,
-    relay_peers: Vec<(PeerId, Multiaddr)>,
+    channels: Channels,
+    servers: crate::Servers,
 ) {
+    let Channels {
+        status_tx,
+        log_tx,
+        mut msg_out_rx,
+        msg_in_tx,
+        event_out_tx,
+        mut cmd_rx,
+    } = channels;
     let mut connected: HashSet<PeerId> = HashSet::new();
     let mut discovered: HashSet<PeerId> = HashSet::new();
     let mut local_seq: u64 = 0;
@@ -87,16 +95,8 @@ pub(crate) async fn run_event_loop(
     let mut topics: HashMap<String, gossipsub::IdentTopic> = HashMap::new();
     topics.insert(config.room_topic.clone(), initial_topic);
 
-    // Rendezvous state: track which servers we've registered with after identify.
-    let rendezvous_server_set: HashSet<PeerId> =
-        rendezvous_peers.iter().map(|(pid, _)| *pid).collect();
-    let rendezvous_addrs: HashMap<PeerId, Multiaddr> = rendezvous_peers.into_iter().collect();
-    let mut registered_servers: HashSet<PeerId> = HashSet::new();
+    let mut registered_servers = HashSet::new();
     let rendezvous_namespace = config.rendezvous_namespace.clone();
-
-    // Relay state.
-    let relay_server_set: HashSet<PeerId> = relay_peers.iter().map(|(pid, _)| *pid).collect();
-    let relay_addrs: HashMap<PeerId, Multiaddr> = relay_peers.into_iter().collect();
     let mut relay_reserved: HashSet<PeerId> = HashSet::new();
     let relay_enabled = config.relay_enabled;
     let mut nat_status_str = "unknown".to_owned();
@@ -164,9 +164,9 @@ pub(crate) async fn run_event_loop(
                     )) => {
                         match serde_json::from_slice::<ChatEvent>(&message.data) {
                             Ok(chat_event) => {
-                                if verify_chat_event(&chat_event) {
+                                if message.topic == gossipsub::IdentTopic::new(&chat_event.room_id).hash() && verify_chat_event(&chat_event) {
                                     // Advance lamport clock
-                                    lamport_ts = lamport_ts.max(chat_event.lamport_ts) + 1;
+                                    lamport_ts = lamport_ts.max(chat_event.lamport_ts).saturating_add(1);
 
                                     let _ = event_out_tx.try_send(chat_event.clone());
 
@@ -205,16 +205,10 @@ pub(crate) async fn run_event_loop(
                     }
 
                     // ----- connection lifecycle -----
-                    SwarmEvent::Dialing { peer_id, .. } => {
-                        if let Some(peer_id) = peer_id {
-                            let _ = log_tx
-                                .send(next_event(
-                                    NetworkEventDetail::DialStarted {
-                                        peer_id: peer_id.to_string(),
-                                    },
-                                ))
-                                .await;
-                        }
+                    SwarmEvent::Dialing { peer_id: Some(peer_id), .. } => {
+                        let _ = log_tx.send(next_event(NetworkEventDetail::DialStarted {
+                            peer_id: peer_id.to_string(),
+                        })).await;
                     }
                     SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
                         let pid = peer_id
@@ -278,10 +272,10 @@ pub(crate) async fn run_event_loop(
 
                         // If this peer is a rendezvous server we haven't
                         // registered with yet, register now.
-                        if rendezvous_server_set.contains(&peer_id)
+                        if servers.rendezvous.contains_key(&peer_id)
                             && !registered_servers.contains(&peer_id)
                         {
-                            if let Some(ns) = rendezvous_ns.clone() {
+                            if let Some(ns) = servers.namespace.clone() {
                                 let server_str = peer_id.to_string();
                                 let _ = log_tx
                                     .send(next_event(
@@ -323,7 +317,7 @@ pub(crate) async fn run_event_loop(
                             .await;
 
                         // Now discover peers.
-                        if let Some(ns) = rendezvous_ns.clone() {
+                        if let Some(ns) = servers.namespace.clone() {
                             let _ = log_tx
                                 .send(next_event(
                                     NetworkEventDetail::RendezvousDiscoverStart {
@@ -523,7 +517,7 @@ pub(crate) async fn run_event_loop(
 
             Some(outbound) = msg_out_rx.recv() => {
                 let next_seq = local_seq + 1;
-                let next_lamport_ts = lamport_ts + 1;
+                let next_lamport_ts = lamport_ts.saturating_add(1);
 
                 let topic = match topics.get(&outbound.room_id) {
                     Some(t) => t.clone(),
@@ -587,64 +581,14 @@ pub(crate) async fn run_event_loop(
             }
 
             Some(cmd) = cmd_rx.recv() => {
-                match cmd {
-                    NetworkCommand::JoinRoom { room_id, result_tx } => {
-                        if topics.contains_key(&room_id) {
-                            let _ = result_tx.send(Ok(()));
-                            let _ = log_tx
-                                .send(next_event(
-                                    NetworkEventDetail::RoomSubscriptionChanged {
-                                        room_id,
-                                        subscribed: true,
-                                    },
-                                ))
-                                .await;
-                            continue;
-                        }
-                        let topic = gossipsub::IdentTopic::new(&room_id);
-                        match swarm.behaviour_mut().gossipsub.subscribe(&topic) {
-                            Ok(_) => {
-                                topics.insert(room_id.clone(), topic);
-                                let _ = result_tx.send(Ok(()));
-                                let _ = log_tx
-                                    .send(next_event(
-                                        NetworkEventDetail::RoomSubscriptionChanged {
-                                            room_id,
-                                            subscribed: true,
-                                        },
-                                    ))
-                                    .await;
-                            }
-                            Err(e) => {
-                                let _ = result_tx.send(Err(format!("{e}")));
-                                warn!(room_id, %e, "failed to subscribe to room");
-                            }
-                        }
-                    }
-                    NetworkCommand::LeaveRoom { room_id, result_tx } => {
-                        if let Some(topic) = topics.remove(&room_id) {
-                            let _ = swarm.behaviour_mut().gossipsub.unsubscribe(&topic);
-                            let _ = result_tx.send(Ok(()));
-                            let _ = log_tx
-                                .send(next_event(
-                                    NetworkEventDetail::RoomSubscriptionChanged {
-                                        room_id,
-                                        subscribed: false,
-                                    },
-                                ))
-                                .await;
-                        } else {
-                            let _ = result_tx.send(Ok(()));
-                        }
-                    }
-                }
+                crate::rooms::handle_command(cmd, &mut topics, &mut swarm.behaviour_mut().gossipsub, &log_tx).await;
             }
 
             _ = rendezvous_tick.tick() => {
                 // Periodic re-register and re-discover with all known servers.
-                for &server_pid in &rendezvous_server_set {
+                for (&server_pid, addr) in &servers.rendezvous {
                     if connected.contains(&server_pid) {
-                        if let Some(ns) = rendezvous_ns.clone() {
+                        if let Some(ns) = servers.namespace.clone() {
                             // Re-register to keep our registration alive.
                             let _ = swarm.behaviour_mut().rendezvous.register(
                                 ns.clone(),
@@ -659,23 +603,15 @@ pub(crate) async fn run_event_loop(
                                 server_pid,
                             );
                         }
-                    } else {
-                        // Try to reconnect to the rendezvous server.
-                        if let Some(addr) = rendezvous_addrs.get(&server_pid) {
-                            if let Err(e) = swarm.dial(addr.clone()) {
-                                debug!(%server_pid, %e, "rendezvous reconnect dial failed");
-                            }
-                        }
+                    } else if let Err(e) = swarm.dial(addr.clone()) {
+                        debug!(%server_pid, %e, "rendezvous reconnect dial failed");
                     }
                 }
 
-                // Periodic relay server reconnection.
-                for &server_pid in &relay_server_set {
-                    if !connected.contains(&server_pid) {
-                        if let Some(addr) = relay_addrs.get(&server_pid) {
-                            if let Err(e) = swarm.dial(addr.clone()) {
-                                debug!(%server_pid, %e, "relay reconnect dial failed");
-                            }
+                for (server_pid, addr) in &servers.relays {
+                    if !connected.contains(server_pid) {
+                        if let Err(e) = swarm.dial(addr.clone()) {
+                            debug!(%server_pid, %e, "relay reconnect dial failed");
                         }
                     }
                 }

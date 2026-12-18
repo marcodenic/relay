@@ -16,6 +16,19 @@ pub struct ChatEvent {
 }
 
 impl ChatEvent {
+    /// Use the same fallback for live messages and local history.
+    pub fn display_name(&self) -> String {
+        if self.nickname.is_empty() {
+            self.author_pubkey
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        } else {
+            self.nickname.clone()
+        }
+    }
+
     pub fn signable_bytes(&self) -> Vec<u8> {
         let mut buf = Vec::new();
         buf.extend(self.event_id.as_bytes());
@@ -33,6 +46,7 @@ impl ChatEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum EventKind {
     Message,
+    // Preserve the signed wire names and SQLite history of earlier peers.
     Join,
     Leave,
     NickUpdate,
@@ -50,7 +64,6 @@ pub enum EventKind {
 pub enum ConnectionMode {
     Offline,
     Direct,
-    Punched,
     Relayed,
 }
 
@@ -59,7 +72,6 @@ impl fmt::Display for ConnectionMode {
         let label = match self {
             Self::Offline => "offline",
             Self::Direct => "direct",
-            Self::Punched => "punched",
             Self::Relayed => "relayed",
         };
 
@@ -158,10 +170,6 @@ pub enum NetworkEventDetail {
     RelayReservation {
         active: bool,
         node: Option<String>,
-    },
-    RelayReservationFailed {
-        node: String,
-        reason: String,
     },
     RelayCircuitEstablished {
         peer_id: String,
@@ -275,13 +283,6 @@ impl fmt::Display for NetworkEvent {
                 }
                 (false, None) => write!(f, "#{:03} relay reservation inactive", self.sequence),
             },
-            NetworkEventDetail::RelayReservationFailed { node, reason } => {
-                write!(
-                    f,
-                    "#{:03} relay reservation failed via {node}: {reason}",
-                    self.sequence
-                )
-            }
             NetworkEventDetail::RelayCircuitEstablished { peer_id, direction } => {
                 write!(
                     f,

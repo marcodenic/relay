@@ -1,0 +1,180 @@
+//! A mailbox cursor orders committed events independently of the sender's clock.
+use super::{Store, StoreError};
+use relay_core_model::ChatEvent;
+use rusqlite::{OptionalExtension, params};
+use std::path::Path;
+use thiserror::Error;
+
+pub struct Inbox(Store);
+
+/// Private server-side state for one leased nickname. Never returned by the API.
+pub struct Account {
+    pub name: String,
+    pub seed: [u8; 32],
+    pub digest: [u8; 32],
+    pub expires: i64,
+}
+
+#[derive(Debug, Error)]
+pub enum InboxError {
+    #[error("unknown reply target")]
+    InvalidReply,
+    #[error("idempotency key already used with different content")]
+    Conflict,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+pub struct Delivery {
+    pub id: i64,
+    pub event_id: String,
+    pub sender: String,
+    pub sender_key: Vec<u8>,
+    pub body: Vec<u8>,
+    pub reply_to: Option<i64>,
+}
+
+impl Inbox {
+    pub fn open(path: &Path) -> Result<Self, InboxError> {
+        let store = Store::open(path)?;
+        store.conn.execute_batch(
+            "
+        PRAGMA foreign_keys=ON;
+        -- Bound the test inbox to 64 MiB at SQLite's default 4 KiB page size.
+        PRAGMA max_page_count=16384;
+        CREATE TABLE IF NOT EXISTS accounts (
+            name TEXT PRIMARY KEY COLLATE NOCASE,
+            seed BLOB NOT NULL,
+            digest BLOB NOT NULL UNIQUE,
+            expires INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS deliveries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT UNIQUE NOT NULL REFERENCES events(event_id),
+            sender BLOB NOT NULL,
+            recipient BLOB NOT NULL,
+            reply_to INTEGER REFERENCES deliveries(id) ON DELETE SET NULL,
+            retry_key TEXT,
+            UNIQUE(sender, retry_key)
+        );
+        CREATE INDEX IF NOT EXISTS replies ON deliveries(reply_to);
+        CREATE INDEX IF NOT EXISTS inbox_by_recipient ON deliveries(recipient, id);
+        ",
+        )?;
+        Ok(Self(store))
+    }
+
+    pub fn accounts(&self) -> Result<Vec<Account>, InboxError> {
+        let mut q = self
+            .0
+            .conn
+            .prepare("SELECT name, seed, digest, expires FROM accounts")?;
+        let rows = q.query_map([], |r| {
+            Ok(Account {
+                name: r.get(0)?,
+                seed: r.get(1)?,
+                digest: r.get(2)?,
+                expires: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn register(&self, account: &Account) -> Result<(), InboxError> {
+        self.0.conn.execute(
+            "INSERT INTO accounts(name,seed,digest,expires) VALUES (?1,?2,?3,?4)",
+            params![account.name, account.seed, account.digest, account.expires],
+        )?;
+        Ok(())
+    }
+
+    pub fn rotate(&self, old: &[u8], new: &[u8]) -> Result<(), InboxError> {
+        self.0.conn.execute(
+            "UPDATE accounts SET digest=?1 WHERE digest=?2",
+            params![new, old],
+        )?;
+        Ok(())
+    }
+
+    /// Releasing a nickname removes its private inbox. Already delivered messages
+    /// remain in the other participant's inbox until their own lease ends.
+    pub fn release(&mut self, digest: &[u8], recipient: &[u8]) -> Result<(), InboxError> {
+        let tx = self.0.conn.transaction()?;
+        tx.execute("DELETE FROM accounts WHERE digest=?1", [digest])?;
+        tx.execute("DELETE FROM deliveries WHERE recipient=?1", [recipient])?;
+        tx.execute("DELETE FROM events WHERE NOT EXISTS (SELECT 1 FROM deliveries WHERE deliveries.event_id=events.event_id)",[])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn read(&self, recipient: &[u8], after: i64) -> Result<Vec<Delivery>, InboxError> {
+        let mut query = self.0.conn.prepare(
+            "SELECT id, event_id, nickname, body, reply_to, author_pubkey FROM deliveries
+             JOIN events USING(event_id) WHERE recipient=?1 AND id>?2 ORDER BY id LIMIT 50",
+        )?;
+        let rows = query.query_map(params![recipient, after], |row| {
+            Ok(Delivery {
+                id: row.get(0)?,
+                event_id: row.get(1)?,
+                sender: row.get(2)?,
+                body: row.get(3)?,
+                reply_to: row.get(4)?,
+                sender_key: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn deliver(
+        &mut self,
+        recipient: &[u8],
+        reply_to: Option<i64>,
+        retry_key: Option<&str>,
+        event: &ChatEvent,
+    ) -> Result<(i64, String), InboxError> {
+        let tx = self.0.conn.unchecked_transaction()?;
+        if let Some(key) = retry_key {
+            let prior = tx.query_row(
+                "SELECT id, event_id, body, reply_to, recipient FROM deliveries JOIN events USING(event_id)
+                 WHERE sender=?1 AND retry_key=?2",
+                params![event.author_pubkey,key],
+                |r| Ok((r.get(0)?,r.get(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Vec<u8>>(4)?)),
+            ).optional()?;
+            if let Some((id, event_id, body, reply, target)) = prior {
+                if body != event.body || reply_to != reply || recipient != target {
+                    return Err(InboxError::Conflict);
+                }
+                return Ok((id, event_id));
+            }
+        }
+        if let Some(id) = reply_to {
+            let valid: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM deliveries WHERE id=?1 AND recipient=?2 AND sender=?3)",
+                params![id, event.author_pubkey,recipient],
+                |r| r.get(0),
+            )?;
+            if !valid {
+                return Err(InboxError::InvalidReply);
+            }
+        }
+        self.0.insert_event(event)?;
+        tx.execute(
+            "INSERT INTO deliveries(event_id,recipient,reply_to,retry_key,sender) VALUES (?1,?2,?3,?4,?5)",
+            params![event.event_id, recipient, reply_to, retry_key,event.author_pubkey],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok((id, event.event_id.clone()))
+    }
+
+    pub fn next_sequence(&self) -> Result<u64, InboxError> {
+        Ok(self
+            .0
+            .conn
+            .query_row("SELECT COALESCE(MAX(id),0)+1 FROM deliveries", [], |r| {
+                r.get(0)
+            })?)
+    }
+}

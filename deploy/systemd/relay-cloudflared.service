@@ -1,0 +1,29 @@
+[Unit]
+Description=Cloudflare Tunnel for Relay
+BindsTo=relay-http.service
+After=relay-http.service
+PartOf=relay-http.service
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/cloudflared tunnel --no-autoupdate --config %h/.config/relay-tunnel/config.yml run
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/bin/cloudflared %h/.config/relay-tunnel
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+LimitCORE=0
+TasksMax=96
+MemoryMax=256M
+CPUQuota=75%
+
+[Install]
+WantedBy=relay-http.service

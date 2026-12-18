@@ -12,7 +12,7 @@ use tracing_subscriber::{EnvFilter, fmt};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "relay-server",
+    name = "relay-p2p",
     about = "Lightweight relay + rendezvous server for the Relay network"
 )]
 struct Cli {

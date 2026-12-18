@@ -1,11 +1,6 @@
 use relay_core_model::{ChatEvent, EventKind, RoomMessage, SendOutcome};
-use relay_crypto::{Identity, verify};
+use relay_crypto::{Identity, build_chat_event};
 use tokio::sync::oneshot;
-
-pub(crate) fn verify_chat_event(event: &ChatEvent) -> bool {
-    let data = event.signable_bytes();
-    verify(&event.author_pubkey, &data, &event.signature).is_ok()
-}
 
 pub(crate) fn decode_room_message(
     source_peer_id: String,
@@ -15,11 +10,7 @@ pub(crate) fn decode_room_message(
         return None;
     }
 
-    let nickname = if chat_event.nickname.is_empty() {
-        short_hex(&chat_event.author_pubkey)
-    } else {
-        chat_event.nickname.clone()
-    };
+    let nickname = chat_event.display_name();
 
     Some(RoomMessage {
         peer_id: source_peer_id,
@@ -27,30 +18,6 @@ pub(crate) fn decode_room_message(
         room_id: chat_event.room_id,
         content: String::from_utf8_lossy(&chat_event.body).to_string(),
     })
-}
-
-pub(crate) fn build_chat_event(
-    identity: &Identity,
-    nickname: &str,
-    room_id: &str,
-    seq: u64,
-    lamport_ts: u64,
-    text: String,
-) -> ChatEvent {
-    let mut chat_event = ChatEvent {
-        event_id: format!("{}-{seq}", short_hex(&identity.pubkey_bytes())),
-        room_id: room_id.to_owned(),
-        author_pubkey: identity.pubkey_bytes(),
-        nickname: nickname.to_owned(),
-        seq,
-        lamport_ts,
-        kind: EventKind::Message,
-        body: text.into_bytes(),
-        signature: Vec::new(),
-    };
-    let data = chat_event.signable_bytes();
-    chat_event.signature = identity.sign(&data);
-    chat_event
 }
 
 pub(crate) fn publish_outbound_message(
@@ -93,14 +60,10 @@ pub(crate) fn reply_with_send_outcome(
     }
 }
 
-pub fn short_hex(pubkey: &[u8]) -> String {
-    pubkey.iter().take(8).map(|b| format!("{b:02x}")).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use relay_crypto::Identity;
+    use relay_crypto::{Identity, verify_chat_event};
 
     #[test]
     fn signable_bytes_ignore_signature_field() {
@@ -129,11 +92,11 @@ mod tests {
     #[test]
     fn empty_nickname_falls_back_to_hex() {
         let identity = Identity::generate();
-        let pubkey = identity.pubkey_bytes();
-        let event = build_chat_event(&identity, "", "#global", 1, 1, "hello".to_owned());
+        let mut event = build_chat_event(&identity, "", "#global", 1, 1, "hello".to_owned());
 
+        event.author_pubkey = (0..32).collect();
         let room_message = decode_room_message("peer-1".to_owned(), event).unwrap();
-        assert_eq!(room_message.nickname, short_hex(&pubkey));
+        assert_eq!(room_message.nickname, "0001020304050607");
     }
 
     #[test]

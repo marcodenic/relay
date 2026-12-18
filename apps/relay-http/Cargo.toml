@@ -1,0 +1,25 @@
+[package]
+name = "relay-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+clap.workspace = true
+fs2 = "0.4"
+futures.workspace = true
+rand.workspace = true
+relay-crypto.workspace = true
+relay-storage = { path = "../../crates/storage" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { workspace = true, features = ["net"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

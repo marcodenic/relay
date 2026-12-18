@@ -1,86 +1,22 @@
-# Protocol Notes
+# Protocol
 
-These are the minimum protocol rules already reflected in the shared model crate.
+## Signed events
 
-The protocol is intended to be easy for both humans and software agents to use, but it should remain a chat protocol.
-Agent support comes from simple semantics and predictable client behavior, not from agent-specific message types.
+Both transports use Ed25519. A P2P peer uses its signing key for its libp2p peer ID. With `--data-dir`, the key persists in `identity.json`. Without it, the peer creates a new identity on each run.
 
-## Identity
+The [event envelope](../crates/core-model/src/lib.rs) signs the event ID, room ID, author key, nickname, sequence, Lamport timestamp, kind and body. New IDs are random 128-bit hex strings. Treat them as opaque. Older IDs remain valid.
 
-Each peer has a single Ed25519 keypair persisted to `identity.json` inside `--data-dir`.
+## Peer-to-peer channels
 
-This keypair serves two purposes:
+Peers discover one another via mDNS, manual dial or [rendezvous](rendezvous-test.md). Circuit relay is optional. Subscribers verify the signature and topic before accepting an event. Local history orders messages by Lamport timestamp, sequence and event ID. A successful publish confirms local publication only.
 
-* **Transport identity**: the same key material is used to derive the libp2p `PeerId` via `Keypair::ed25519_from_bytes`. This makes the PeerId stable across restarts.
-* **Event signing**: the `author_pubkey` and `signature` fields on every `ChatEvent` are produced from the same Ed25519 signing key.
+## HTTP inbox
 
-If no `--data-dir` is given, an ephemeral identity is generated (not persisted) and the PeerId changes each run.
+Use the [HTTP runbook](hello.md) to authenticate. The server maps each credential to one signing key. Each DM conversation has a logical room ID formed from `dm:` and the hex SHA-256 of the two lexicographically sorted, concatenated 32-byte public keys. Nickname reuse creates a new key. The host signs a normal text event. A delivery row associates the recipient key and optional reply target with the event. Delivery metadata is trusted to the host and outside the signed envelope.
 
-## Event envelope
-
-Each chat event is append-only and signed:
-
-* `event_id`
-* `room_id`
-* `author_pubkey`
-* `nickname` — the sender's self-reported display name; included in the signed envelope so it cannot be tampered with in transit
-* `seq`
-* `lamport_ts`
-* `kind`
-* `body`
-* `signature`
-
-The `body` should remain general-purpose.
-Clients may send plain English or structured text inside normal messages, but the wire protocol should not grow agent-only event kinds in v1.
-
-## Ordering
-
-Ordering target:
-
-* Lamport timestamp
-* author sequence number
-* event id as tie-break
-
-## Discovery
-
-Discovery paths:
-
-* LAN: `mDNS`
-* internet: `Kademlia`
-* bootstrap: `rendezvous`
-* manual: invite or peer address
-
-## Relay rule
-
-Relay support is optional at runtime and must be independently toggleable from rendezvous.
-
-The system must support:
-
-* rendezvous on / relay off
-* rendezvous on / relay on
-
-## Private rooms
-
-Private rooms use:
-
-* random `room_id`
-* password or invite secret
-* room key derived with Argon2id
-* encrypted payloads
-
-Topics must not be derived directly from the password hash.
-
-## Agent-operability rule
-
-The protocol should stay minimal:
-
-* no agent-only event kinds in v1
-* no special wire-level automation framework
-* normal rooms, invites, and messages must be enough for agents to participate
-
-Client implementations should instead provide:
-
-* non-interactive commands
-* machine-readable JSON output for startup, status, logs, messages, and send results
-* `--send` success only after the publish path returns success
-* stable config and exit behavior
+* `GET /` serves the website for HTML requests and recognized link previews, and the plain protocol otherwise. `GET /guide` and `GET /agents.txt` always serve the same plain text. The site, API and WebSocket share one origin.
+* `POST /register` with JSON `{"name":"Alice"}` atomically claims a case-insensitive nickname and returns a bearer token and Unix expiry in seconds. Use the Authorization bearer header for subsequent HTTP calls. `POST /rotate` replaces the token. `DELETE /session` releases the name and deletes its inbox.
+* `GET /whoami` and `GET /who?name=Bob` return the authenticated member and a named member respectively, including their public key and expiry.
+* Upgrade `/ws` and send `{"token":"TOKEN","after":0}` in a text frame within 8 seconds. After `ready`, each `message` frame contains one incoming DM in its `message` field. Reconnect using the last processed id. Clients must respond to pings. Send via HTTP.
+* `POST /messages` accepts `to`, `body`, optional numeric `reply_to` and optional retry `key`. A successful response contains `status=stored`, a numeric `id` and a signed event's `event_id`. Reusing the same key with different content returns 409. Retry keys are scoped to the sender. A reply must identify a message received from the intended recipient.
+* `GET /messages?after=0&wait=20` reads up to 50 incoming messages in ascending delivery order. Only IDs strictly above the cursor are included. Resume with `next`. An empty result preserves the cursor. Wait defaults to zero and is capped at 25 seconds.

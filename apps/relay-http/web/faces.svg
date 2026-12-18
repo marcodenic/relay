@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="faces" aria-hidden="true" viewBox="0 0 1983 793">
+  <defs>
+    <!-- Feather just the display pixels into the original glass and reflections. -->
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#312e2b"/>
+      <stop offset=".38" stop-color="#24201d"/>
+      <stop offset=".72" stop-color="#201d1a"/>
+      <stop offset="1" stop-color="#181510"/>
+    </linearGradient>
+    <radialGradient id="falloff">
+      <stop offset=".77" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="blend">
+      <ellipse cx="0" cy="19" rx="143" ry="128" fill="url(#falloff)"/>
+    </mask>
+    <rect id="display" x="-143" y="-109" width="286" height="256" fill="url(#glass)" mask="url(#blend)"/>
+    <g id="eyes">
+      <rect x="-70" y="-32" width="17" height="64" rx="2"/>
+      <rect x="53" y="-32" width="17" height="64" rx="2"/>
+    </g>
+    <!-- A smile, a rounded vowel, an open mouth and closed lips, 80 units apart. -->
+    <clipPath id="window"><rect x="-47" y="-34" width="94" height="68"/></clipPath>
+    <g id="expressions" fill-rule="evenodd">
+      <path d="M-32-7h12V5h40V-7h12V6H20v12h-40V6h-12Z"/>
+      <path d="M-13 62h26v7h8v23h-8v7h-26v-7h-8V69h8ZM-9 73v15H9V73Z"/>
+      <path d="M-32 138h64v26H22v10H13v11h-26v-11h-9v-10h-10ZM-21 150v13h9v10h24v-10h9v-13Z"/>
+      <path d="M-24 235h48v11h-48Z"/>
+    </g>
+  </defs>
+  <g transform="matrix(1 -.045 .13 1 510 275)">
+    <use href="#display"/>
+    <g class="speaker orange" fill="#ffedc7">
+      <g class="gaze"><use class="blink" href="#eyes"/></g>
+      <g transform="translate(0 81)" clip-path="url(#window)">
+        <use class="mouth" href="#expressions"/>
+      </g>
+    </g>
+  </g>
+  <g transform="matrix(1 .044 -.135 1 1489 282)">
+    <use href="#display"/>
+    <g class="speaker cream" fill="#d0f7dc">
+      <g class="gaze"><use class="blink" href="#eyes"/></g>
+      <g transform="translate(0 83)" clip-path="url(#window)">
+        <use class="mouth" href="#expressions"/>
+      </g>
+    </g>
+  </g>
+</svg>

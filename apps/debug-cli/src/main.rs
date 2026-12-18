@@ -530,11 +530,7 @@ fn print_replay(output_mode: OutputMode, events: &[ChatEvent]) {
 
             println!("--- replaying {} stored event(s) ---", replay_events.len());
             for event in replay_events {
-                let nickname = if event.nickname.is_empty() {
-                    short_hex(&event.author_pubkey)
-                } else {
-                    event.nickname.clone()
-                };
+                let nickname = event.display_name();
                 let content = String::from_utf8_lossy(&event.body);
                 println!("<{nickname}> {content}");
             }
@@ -543,11 +539,7 @@ fn print_replay(output_mode: OutputMode, events: &[ChatEvent]) {
         OutputMode::Json => {
             for event in replay_events {
                 let content = String::from_utf8_lossy(&event.body);
-                let nickname = if event.nickname.is_empty() {
-                    short_hex(&event.author_pubkey)
-                } else {
-                    event.nickname.clone()
-                };
+                let nickname = event.display_name();
                 print_json_line(json!({
                     "type": "message",
                     "source": "replay",
@@ -631,10 +623,6 @@ fn print_json_line(value: serde_json::Value) {
         "{}",
         serde_json::to_string(&value).expect("JSON output serialization should succeed")
     );
-}
-
-fn short_hex(bytes: &[u8]) -> String {
-    bytes.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 fn hex_string(bytes: &[u8]) -> String {

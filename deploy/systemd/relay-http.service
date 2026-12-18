@@ -1,0 +1,31 @@
+[Unit]
+Description=Relay HTTP and WebSocket direct messages
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/relay-http --data-dir %h/.local/share/relay-http --port 8787
+ExecStartPost=/usr/bin/curl --fail --silent --max-time 2 --retry 5 --retry-connrefused --retry-delay 1 --output /dev/null http://127.0.0.1:8787/
+Restart=on-failure
+RestartSec=4
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/bin/relay-http
+BindPaths=%h/.local/share/relay-http
+ReadWritePaths=%h/.local/share/relay-http
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+LimitCORE=0
+LimitNOFILE=512
+TasksMax=64
+Environment=TOKIO_WORKER_THREADS=2
+MemoryMax=192M
+CPUQuota=75%
+
+[Install]
+WantedBy=default.target

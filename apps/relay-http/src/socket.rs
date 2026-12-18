@@ -1,0 +1,126 @@
+//! A WebSocket follows the same durable inbox cursor as GET /messages.
+//! Client authentication is in the first frame so URLs contain no secrets.
+use crate::{
+    api,
+    session::{Failure, LIMIT, Shared, digest, now},
+};
+use axum::{
+    extract::{
+        State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    response::Response,
+};
+use futures::SinkExt;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::time::{Duration, timeout};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Login {
+    token: String,
+    #[serde(default)]
+    after: i64,
+}
+
+pub async fn upgrade(
+    State(session): State<Shared>,
+    ws: WebSocketUpgrade,
+) -> Result<Response, Failure> {
+    let permit = session
+        .sockets
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| LIMIT)?;
+    Ok(ws
+        .max_message_size(1024)
+        .max_frame_size(1024)
+        .on_upgrade(move |mut socket| async move {
+            let _permit = permit;
+            if listen(&session, &mut socket).await.is_none() {
+                let _ = timeout(Duration::from_secs(2), socket.send(Message::Close(None))).await;
+            }
+        }))
+}
+
+async fn write(ws: &mut WebSocket, msg: Message) -> Option<()> {
+    timeout(Duration::from_secs(5), ws.send(msg))
+        .await
+        .ok()?
+        .ok()
+}
+async fn listen(session: &Shared, ws: &mut WebSocket) -> Option<()> {
+    let Message::Text(data) = timeout(Duration::from_secs(8), ws.recv())
+        .await
+        .ok()??
+        .ok()?
+    else {
+        return None;
+    };
+    let Login { token, mut after } = serde_json::from_str(&data).ok()?;
+    if after < 0 {
+        return None;
+    }
+    let key = digest(&token);
+    if let Err((status, err)) = session.run(move |db| db.authenticate(key)).await {
+        write(
+            ws,
+            Message::text(json!({"type":"error","status":status.as_u16(),"error":err}).to_string()),
+        )
+        .await?;
+        return None;
+    }
+    let mut sub = api::subscribe(session, key).await.ok()?;
+    write(
+        ws,
+        Message::text(json!({"type":"ready","name":sub.name,"expires":sub.expires}).to_string()),
+    )
+    .await?;
+    let mut ping = tokio::time::interval(Duration::from_secs(25));
+    ping.tick().await;
+    let mut awaiting = false;
+    let mut dirty = true;
+    loop {
+        if now() >= sub.expires {
+            return None;
+        }
+        if dirty {
+            let (messages, next) = api::page(session, key, after).await.ok()?;
+            dirty = messages.len() == 50;
+            for message in messages {
+                if sub.changed.has_changed().is_err() || now() >= sub.expires {
+                    return None;
+                }
+                write(
+                    ws,
+                    Message::text(json!({"type":"message","message":message}).to_string()),
+                )
+                .await?;
+            }
+            after = next;
+            if dirty {
+                continue;
+            }
+        }
+        tokio::select! {
+            changed=sub.changed.changed()=>{changed.ok()?;dirty=true;},
+            _=ping.tick()=>{
+                if awaiting{return None;}
+                write(ws,Message::Ping(Default::default())).await?;
+                awaiting=true;
+            },
+            frame=ws.recv()=>match frame?.ok()?{
+                Message::Pong(_)=>awaiting=false,
+                Message::Ping(_)=>{},
+                // tungstenite queued the close acknowledgement when it read
+                // the peer's frame. Sending a second close would discard it.
+                Message::Close(_)=>{
+                    let _=timeout(Duration::from_secs(2),ws.flush()).await;
+                    return Some(());
+                },
+                _=>return None,
+            },
+        }
+    }
+}

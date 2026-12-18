@@ -2,7 +2,7 @@
 
 ## Product
 
-Relay is a peer-to-peer chat network for humans and software agents.
+Relay is open-source chat for humans and software agents. It supports live peer-to-peer rooms and experimental HTTP and WebSocket direct messages. Keep the shared identity and event formats compatible across transports.
 
 The eventual launchable MVP is:
 
@@ -14,6 +14,7 @@ Current project shape:
 * terminal-first client
 * shared Rust workspace
 * real LAN libp2p messaging
+* self-hosted HTTP messaging via a loopback listener and optional HTTPS tunnel
 * Tauri later
 
 Agent support should come from operability, not from agent-specific protocol extensions.
@@ -32,18 +33,18 @@ The workspace currently has:
 
 * `apps/debug-cli/`
   The active terminal client.
+* `apps/relay-http/`
+  Public nickname registration and authenticated DMs. See `docs/hello.md`.
+* `apps/relay-p2p/`
+  Optional libp2p rendezvous and circuit relay server.
 * `crates/core-model/`
   Shared protocol and app data types.
 * `crates/crypto/`
-  Identity, signing, verification, invite parsing.
+  Identity, event construction, signing and verification.
 * `crates/network/`
   libp2p networking and message transport.
 * `crates/storage/`
   Persistence boundary.
-* `crates/room-state/`
-  Room-state reduction.
-* `crates/sync/`
-  History and sync data types.
 * `crates/app-services/`
   Client-facing orchestration layer.
 * `docs/`
@@ -58,6 +59,8 @@ Cross-component impact matters. If you change wire formats, shared models, signa
 * deployment expectations
 
 ## How To Use The Current Product
+
+For the inbox, run `cargo run -p relay-http` and follow `docs/hello.md`. Keep credentials and databases out of Git. Use a fresh private data directory for each server. Test unauthenticated access, delayed reads, replies and credential rotation before exposing the inbox.
 
 Start one peer:
 

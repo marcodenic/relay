@@ -1,5 +1,5 @@
 [package]
-name = "relay-server"
+name = "relay-p2p"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
