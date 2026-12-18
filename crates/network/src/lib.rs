@@ -25,19 +25,14 @@ pub struct NetworkConfig {
     pub listen_port: u16,
     pub room_topic: String,
     pub dial_addresses: Vec<String>,
-    /// Path to the identity key file. If `None`, a fresh ephemeral identity is
-    /// generated (not persisted).
-    pub identity_path: Option<std::path::PathBuf>,
+    /// Directory containing identity.json, or None for an ephemeral peer.
+    pub data_dir: Option<std::path::PathBuf>,
     /// Rendezvous server multiaddresses to register with and discover peers from.
     pub rendezvous_addresses: Vec<String>,
     /// Namespace to register under on the rendezvous server.
     pub rendezvous_namespace: String,
-    /// Whether rendezvous discovery is enabled.
-    pub rendezvous_enabled: bool,
     /// Relay server multiaddresses to reserve a circuit on.
     pub relay_addresses: Vec<String>,
-    /// Whether relay support is enabled.
-    pub relay_enabled: bool,
 }
 
 impl Default for NetworkConfig {
@@ -47,12 +42,10 @@ impl Default for NetworkConfig {
             listen_port: 0,
             room_topic: "#global".to_owned(),
             dial_addresses: Vec::new(),
-            identity_path: None,
+            data_dir: None,
             rendezvous_addresses: Vec::new(),
             rendezvous_namespace: "relay-global".to_owned(),
-            rendezvous_enabled: false,
             relay_addresses: Vec::new(),
-            relay_enabled: false,
         }
     }
 }
@@ -208,8 +201,8 @@ fn dial_servers(
 }
 
 pub fn spawn_node(config: NetworkConfig) -> anyhow::Result<NetworkHandle> {
-    let identity = match &config.identity_path {
-        Some(path) => Identity::load_or_create(path)?,
+    let identity = match &config.data_dir {
+        Some(dir) => Identity::load_or_create(&dir.join("identity.json"))?,
         None => Identity::generate(),
     };
     let pubkey = identity.pubkey_bytes();
@@ -301,16 +294,14 @@ pub fn spawn_node(config: NetworkConfig) -> anyhow::Result<NetworkHandle> {
     }
 
     let mut servers = Servers::default();
-    if config.rendezvous_enabled {
+    if !config.rendezvous_addresses.is_empty() {
         servers.namespace = Some(
             rendezvous::Namespace::new(config.rendezvous_namespace.clone())
                 .map_err(|_| anyhow::anyhow!("rendezvous namespace is too long"))?,
         );
         servers.rendezvous = dial_servers(&mut swarm, &config.rendezvous_addresses, false);
     }
-    if config.relay_enabled {
-        servers.relays = dial_servers(&mut swarm, &config.relay_addresses, true);
-    }
+    servers.relays = dial_servers(&mut swarm, &config.relay_addresses, true);
 
     let (status_tx, status_rx) = watch::channel(NetworkStatus::default());
     let (log_tx, log_rx) = mpsc::channel(256);

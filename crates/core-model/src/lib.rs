@@ -125,12 +125,6 @@ pub enum SendOutcome {
     },
 }
 
-impl SendOutcome {
-    pub fn is_success(&self) -> bool {
-        matches!(self, Self::Published { .. })
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NetworkEvent {
     pub sequence: u64,

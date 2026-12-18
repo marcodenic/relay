@@ -14,7 +14,6 @@ async fn two_peers_exchange_messages_over_local_tcp() {
         listen_port: port_a,
         room_topic: "#global".to_owned(),
         dial_addresses: Vec::new(),
-        identity_path: None,
         ..Default::default()
     })
     .unwrap();
@@ -24,7 +23,6 @@ async fn two_peers_exchange_messages_over_local_tcp() {
         listen_port: port_b,
         room_topic: "#global".to_owned(),
         dial_addresses: vec![format!("/ip4/127.0.0.1/tcp/{port_a}")],
-        identity_path: None,
         ..Default::default()
     })
     .unwrap();
@@ -60,7 +58,6 @@ async fn failed_publish_does_not_emit_event_for_persistence() {
         listen_port: port,
         room_topic: "#global".to_owned(),
         dial_addresses: Vec::new(),
-        identity_path: None,
         ..Default::default()
     })
     .unwrap();
@@ -158,135 +155,36 @@ fn persisted_identity_yields_stable_peer_id() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn default_network_config_has_rendezvous_disabled() {
+#[tokio::test]
+async fn standalone_peers_need_no_servers() {
     let config = NetworkConfig::default();
-    assert!(!config.rendezvous_enabled);
-    assert!(config.rendezvous_addresses.is_empty());
     assert_eq!(config.rendezvous_namespace, "relay-global");
+    assert!(config.relay_addresses.is_empty() && config.rendezvous_addresses.is_empty());
+    let peer = spawn_node(config).unwrap();
+    let status = peer.status_rx.borrow();
+    assert!(status.rendezvous_nodes.is_empty() && status.relay_nodes.is_empty());
+    assert!(!status.relay_enabled);
+    assert_eq!(status.nat_status, "unknown");
 }
 
 #[tokio::test]
-async fn spawn_node_with_rendezvous_disabled_succeeds() {
-    // Even with rendezvous fields present but disabled, spawn should work.
-    let _handle = spawn_node(NetworkConfig {
-        nickname: "test".to_owned(),
-        listen_port: free_port(),
-        rendezvous_enabled: false,
-        rendezvous_addresses: vec![],
-        ..Default::default()
-    })
-    .unwrap();
-}
-
-#[tokio::test]
-async fn spawn_node_ignores_rendezvous_addr_without_peer_id_when_enabled() {
-    // An address missing /p2p/<peer_id> should be warned but not panic.
-    let _handle = spawn_node(NetworkConfig {
-        nickname: "test".to_owned(),
-        listen_port: free_port(),
-        rendezvous_enabled: true,
-        rendezvous_addresses: vec!["/ip4/1.2.3.4/tcp/62649".to_owned()],
-        ..Default::default()
-    })
-    .unwrap();
-}
-
-#[tokio::test]
-async fn custom_rendezvous_namespace_is_accepted() {
-    // Verify Namespace::new works for the same values our config will pass.
-    let ns = rendezvous::Namespace::new("my-custom-ns".to_owned());
-    assert!(ns.is_ok(), "custom namespace must be accepted");
-    assert_eq!(ns.unwrap().to_string(), "my-custom-ns");
-}
-
-#[tokio::test]
-async fn status_reports_empty_rendezvous_nodes_on_start() {
-    let handle = spawn_node(NetworkConfig {
-        nickname: "test".to_owned(),
-        listen_port: free_port(),
-        rendezvous_enabled: true,
+async fn invalid_peer_addresses_do_not_prevent_startup() {
+    let addr = vec!["/ip4/127.0.0.1/tcp/62649".to_owned()]; // no peer ID
+    spawn_node(NetworkConfig {
+        rendezvous_addresses: addr.clone(),
         rendezvous_namespace: "custom-ns".to_owned(),
-        rendezvous_addresses: vec![],
+        relay_addresses: addr,
         ..Default::default()
     })
     .unwrap();
-    let status = handle.status_rx.borrow().clone();
-    assert!(
-        status.rendezvous_nodes.is_empty(),
-        "no servers configured, so rendezvous_nodes must be empty",
-    );
 }
 
 #[tokio::test]
-async fn spawn_node_rejects_too_long_rendezvous_namespace() {
-    // Namespace has a 255-byte limit in the rendezvous spec.
-    let long_ns = "a".repeat(300);
+async fn reject_oversized_rendezvous_namespace() {
     let result = spawn_node(NetworkConfig {
-        nickname: "test".to_owned(),
-        listen_port: free_port(),
-        rendezvous_enabled: true,
-        rendezvous_namespace: long_ns,
-        rendezvous_addresses: vec![],
+        rendezvous_namespace: "a".repeat(300),
+        rendezvous_addresses: vec!["/ip4/127.0.0.1/tcp/62649".to_owned()],
         ..Default::default()
     });
-    assert!(
-        result.is_err(),
-        "too-long namespace must be rejected at startup"
-    );
-    let err = format!("{}", result.err().unwrap());
-    assert!(
-        err.contains("namespace"),
-        "error should mention namespace: {err}",
-    );
-}
-
-#[test]
-fn default_network_config_has_relay_disabled() {
-    let config = NetworkConfig::default();
-    assert!(!config.relay_enabled);
-    assert!(config.relay_addresses.is_empty());
-}
-
-#[tokio::test]
-async fn spawn_node_with_relay_disabled_succeeds() {
-    let _handle = spawn_node(NetworkConfig {
-        nickname: "test".to_owned(),
-        listen_port: free_port(),
-        relay_enabled: false,
-        relay_addresses: vec![],
-        ..Default::default()
-    })
-    .unwrap();
-}
-
-#[tokio::test]
-async fn spawn_node_with_relay_enabled_no_addresses_succeeds() {
-    // Relay enabled but no servers configured — should work fine.
-    let _handle = spawn_node(NetworkConfig {
-        nickname: "test".to_owned(),
-        listen_port: free_port(),
-        relay_enabled: true,
-        relay_addresses: vec![],
-        ..Default::default()
-    })
-    .unwrap();
-}
-
-#[tokio::test]
-async fn status_reports_empty_relay_nodes_on_start() {
-    let handle = spawn_node(NetworkConfig {
-        nickname: "test".to_owned(),
-        listen_port: free_port(),
-        relay_enabled: true,
-        relay_addresses: vec![],
-        ..Default::default()
-    })
-    .unwrap();
-    let status = handle.status_rx.borrow().clone();
-    assert!(
-        status.relay_nodes.is_empty(),
-        "no relay servers configured, so relay_nodes must be empty",
-    );
-    assert_eq!(status.nat_status, "unknown");
+    assert!(result.err().unwrap().to_string().contains("namespace"));
 }

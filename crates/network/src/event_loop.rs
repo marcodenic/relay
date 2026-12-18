@@ -98,7 +98,7 @@ pub(crate) async fn run_event_loop(
     let mut registered_servers = HashSet::new();
     let rendezvous_namespace = config.rendezvous_namespace.clone();
     let mut relay_reserved: HashSet<PeerId> = HashSet::new();
-    let relay_enabled = config.relay_enabled;
+    let relay_enabled = !config.relay_addresses.is_empty();
     let mut nat_status_str = "unknown".to_owned();
 
     // Re-register / re-discover interval.

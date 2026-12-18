@@ -1,53 +1,14 @@
 pub mod hosted;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 use anyhow::Result;
 use relay_core_model::{ChatEvent, NetworkEvent, NetworkStatus, RoomMessage, SendOutcome};
-use relay_network::{NetworkConfig, NetworkSender, spawn_node};
+pub use relay_network::NetworkConfig as AppConfig;
+use relay_network::{NetworkSender, spawn_node};
 use relay_storage::Store;
 use tokio::sync::{mpsc, watch};
 use tracing::warn;
-
-#[derive(Debug, Clone)]
-pub struct AppConfig {
-    pub nickname: String,
-    pub listen_port: u16,
-    pub room_id: String,
-    /// Directory for persistent state (identity key + database).
-    /// If `None`, identity is ephemeral and events are not stored.
-    pub data_dir: Option<PathBuf>,
-    /// Multiaddress strings to dial on startup.
-    pub dial_addresses: Vec<String>,
-    /// Rendezvous server multiaddresses (must include /p2p/<peer_id>).
-    pub rendezvous_addresses: Vec<String>,
-    /// Namespace for rendezvous registration/discovery.
-    pub rendezvous_namespace: String,
-    /// Whether rendezvous discovery is enabled.
-    pub rendezvous_enabled: bool,
-    /// Relay server multiaddresses (must include /p2p/<peer_id>).
-    pub relay_addresses: Vec<String>,
-    /// Whether relay circuit transport is enabled.
-    pub relay_enabled: bool,
-}
-
-impl Default for AppConfig {
-    fn default() -> Self {
-        Self {
-            nickname: "guest".to_owned(),
-            listen_port: 0,
-            room_id: "#global".to_owned(),
-            data_dir: None,
-            dial_addresses: Vec::new(),
-            rendezvous_addresses: Vec::new(),
-            rendezvous_namespace: "relay-global".to_owned(),
-            rendezvous_enabled: false,
-            relay_addresses: Vec::new(),
-            relay_enabled: false,
-        }
-    }
-}
 
 pub struct AppRuntime {
     pub status_rx: watch::Receiver<NetworkStatus>,
@@ -115,82 +76,49 @@ impl AppRuntime {
 }
 
 pub async fn start(config: AppConfig) -> Result<AppRuntime> {
-    let active_room = config.room_id.clone();
-    let identity_path = config.data_dir.as_ref().map(|d| d.join("identity.json"));
-
-    let handle = spawn_node(NetworkConfig {
-        nickname: config.nickname,
-        listen_port: config.listen_port,
-        room_topic: config.room_id.clone(),
-        dial_addresses: config.dial_addresses,
-        identity_path,
-        rendezvous_addresses: config.rendezvous_addresses,
-        rendezvous_namespace: config.rendezvous_namespace,
-        rendezvous_enabled: config.rendezvous_enabled,
-        relay_addresses: config.relay_addresses,
-        relay_enabled: config.relay_enabled,
-    })?;
-
-    let status_rx = handle.status_rx;
-    let log_rx = handle.log_rx;
-    let sender = handle.sender;
-    let message_rx = handle.message_rx;
-    let pubkey = handle.pubkey;
-    let event_rx = handle.event_rx;
-    let local_peer_id = handle.local_peer_id;
-
-    let (recent_events, runtime_store, extra_rooms) = match &config.data_dir {
-        Some(dir) => {
-            std::fs::create_dir_all(dir)?;
-            let db_path = dir.join("relay.db");
-            let store = Store::open(&db_path)?;
-            store.join_room(&config.room_id)?;
-            let events = store.recent_events(&config.room_id, 50)?;
-            let joined = store.joined_rooms()?;
-            let extra: Vec<String> = joined
-                .into_iter()
-                .filter(|r| r != &config.room_id)
-                .collect();
-            // Open a second connection for runtime room-membership ops.
-            let runtime_store = Store::open(&db_path)?;
-            // Move the first connection into the event-persistence task.
-            let mut event_rx = event_rx;
-            tokio::spawn(async move {
-                while let Some(event) = event_rx.recv().await {
-                    if let Err(e) = store.insert_event(&event) {
-                        warn!("failed to persist event: {e}");
+    let active_room = config.room_topic.clone();
+    let data_dir = config.data_dir.clone();
+    let handle = spawn_node(config)?;
+    let mut joined_rooms = HashSet::from([active_room.clone()]);
+    let mut recent_events = Vec::new();
+    let mut runtime_store = None;
+    if let Some(dir) = data_dir {
+        let path = dir.join("relay.db");
+        let store = Store::open(&path)?;
+        store.join_room(&active_room)?;
+        recent_events = store.recent_events(&active_room, 50)?;
+        for room in store.joined_rooms()? {
+            if room != active_room {
+                match handle.sender.join_room(room.clone()).await {
+                    Ok(()) => {
+                        joined_rooms.insert(room);
                     }
+                    Err(e) => warn!(room, %e, "failed to restore room subscription"),
                 }
-            });
-            (events, Some(runtime_store), extra)
+            }
         }
-        None => {
-            drop(event_rx);
-            (vec![], None, vec![])
-        }
-    };
-
-    // Restore subscriptions for rooms previously joined.
-    let mut joined_rooms = HashSet::new();
-    joined_rooms.insert(active_room.clone());
-    for room_id in &extra_rooms {
-        if let Err(e) = sender.join_room(room_id.clone()).await {
-            warn!(room_id, %e, "failed to restore room subscription");
-        } else {
-            joined_rooms.insert(room_id.clone());
-        }
+        // Keep the writer on its own connection.
+        runtime_store = Some(Store::open(&path)?);
+        let mut events = handle.event_rx;
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                if let Err(e) = store.insert_event(&event) {
+                    warn!("failed to persist event: {e}");
+                }
+            }
+        });
     }
 
     Ok(AppRuntime {
-        status_rx,
-        log_rx,
-        message_rx,
-        pubkey,
+        status_rx: handle.status_rx,
+        log_rx: handle.log_rx,
+        message_rx: handle.message_rx,
+        pubkey: handle.pubkey,
         recent_events,
-        local_peer_id,
+        local_peer_id: handle.local_peer_id,
         active_room,
         joined_rooms,
-        sender,
+        sender: handle.sender,
         store: runtime_store,
     })
 }
@@ -198,17 +126,15 @@ pub async fn start(config: AppConfig) -> Result<AppRuntime> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::Duration;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn failed_publish_is_not_persisted() {
-        let dir = unique_test_dir("failed-publish");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().to_path_buf();
         let runtime = start(AppConfig {
             nickname: "solo".to_owned(),
-            listen_port: 0,
-            room_id: "#global".to_owned(),
             data_dir: Some(dir.clone()),
-            dial_addresses: Vec::new(),
             ..Default::default()
         })
         .await
@@ -224,16 +150,5 @@ mod tests {
             store.recent_events("#global", 10).unwrap().is_empty(),
             "failed publish should not be stored as a sent event"
         );
-    }
-
-    fn unique_test_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock before unix epoch")
-            .as_nanos();
-        std::env::temp_dir().join(format!(
-            "relay-app-services-{label}-{}-{nanos}",
-            std::process::id()
-        ))
     }
 }

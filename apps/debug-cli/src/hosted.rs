@@ -1,18 +1,9 @@
-use super::{Cli, normalize_room_name};
+use super::{Cli, normalize_room_name, show, stdin_lines};
 use anyhow::{Context, Result, bail, ensure};
 use relay_app_services::hosted::{DEFAULT_SERVER, Hosted};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
 
 const HELP: &str = "/join #channel · /part [#channel] · /list · /names [#channel] · /who · /msg nick text · /nick name · /quit";
-
-fn show(json: bool, data: &Value, text: impl std::fmt::Display) {
-    if json {
-        println!("{data}");
-    } else {
-        println!("{}", text.to_string().replace(char::is_control, " "));
-    }
-}
 
 fn names(list: &Value) -> String {
     list.as_array()
@@ -49,8 +40,12 @@ struct Chat {
 
 impl Chat {
     async fn channel(&mut self, cmd: &str, name: &str) -> Result<()> {
-        let name = if name.is_empty() && cmd != "join" {
-            &self.active
+        let name = if name.is_empty() {
+            if cmd == "join" {
+                "#openagentry"
+            } else {
+                &self.active
+            }
         } else {
             name
         };
@@ -151,17 +146,7 @@ impl Chat {
                 .send(cli.to.as_deref().unwrap_or(&self.active), &body)
                 .await;
         }
-        let (tx, mut rx) = mpsc::channel(16);
-        if !cli.no_stdin {
-            // A blocked terminal read must not hold the async runtime open on Ctrl-C.
-            std::thread::spawn(move || {
-                for line in std::io::stdin().lines().map_while(Result::ok) {
-                    if tx.blocking_send(line).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
+        let mut rx = stdin_lines(!cli.no_stdin);
         let json = self.json;
         let client = self.client.clone();
         let listen = client.listen(|e| receive(json, e));
@@ -183,11 +168,14 @@ impl Chat {
     }
 }
 
-pub(super) async fn run(cli: Cli) -> Result<()> {
+pub(super) async fn run(mut cli: Cli) -> Result<()> {
     let nick = cli
         .nickname
-        .clone()
+        .take()
         .unwrap_or_else(|| format!("guest{:06x}", rand::random::<u32>() & 0xffffff));
+    if let Some(to) = &cli.to {
+        ensure!(!to.starts_with('#'), "use --join for channels");
+    }
     let client = Hosted::register(cli.server.as_deref().unwrap_or(DEFAULT_SERVER), &nick).await?;
     let mut chat = Chat {
         client,
