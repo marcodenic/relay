@@ -30,6 +30,10 @@ pub(super) fn setup(db: &Connection) -> Result<(), InboxError> {
             posted INTEGER,
             hidden INTEGER NOT NULL DEFAULT 0
          );
+         CREATE TABLE IF NOT EXISTS preview_trims (
+            post INTEGER PRIMARY KEY REFERENCES preview_posts(post) ON DELETE CASCADE,
+            keep_chars INTEGER NOT NULL CHECK(keep_chars>0)
+         );
          CREATE TRIGGER IF NOT EXISTS preview_pruned AFTER DELETE ON preview_posts BEGIN
             UPDATE preview_settings SET revision=revision+1;
          END;",
@@ -55,7 +59,9 @@ impl Inbox {
         let mut posts = Vec::new();
         if enabled {
             let mut q = tx.prepare(
-                "SELECT post, nickname, body, posted FROM preview_posts
+                "SELECT post, nickname, CASE WHEN keep_chars IS NULL THEN body
+                     ELSE CAST(substr(CAST(body AS TEXT),1,keep_chars) AS BLOB) END, posted
+                 FROM preview_posts LEFT JOIN preview_trims USING(post)
                  JOIN deliveries ON delivery=deliveries.id JOIN events USING(event_id)
                  WHERE recipient=X'' AND room_id=? AND hidden=0 AND post<?
                  ORDER BY post DESC LIMIT ?",
