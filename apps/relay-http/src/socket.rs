@@ -44,12 +44,18 @@ pub async fn upgrade(
         }))
 }
 
-async fn write(ws: &mut WebSocket, msg: Message) -> Option<()> {
+pub(crate) async fn write(ws: &mut WebSocket, msg: Message) -> Option<()> {
     timeout(Duration::from_secs(5), ws.send(msg))
         .await
         .ok()?
         .ok()
 }
+// Tungstenite queues a close acknowledgement on read. Sending a second
+// close instead of flushing the first would discard that acknowledgement.
+pub(crate) async fn acknowledge_close(ws: &mut WebSocket) -> Option<()> {
+    timeout(Duration::from_secs(2), ws.flush()).await.ok()?.ok()
+}
+
 async fn listen(session: &Shared, ws: &mut WebSocket) -> Option<()> {
     let Message::Text(data) = timeout(Duration::from_secs(8), ws.recv())
         .await
@@ -124,12 +130,7 @@ async fn listen(session: &Shared, ws: &mut WebSocket) -> Option<()> {
             frame=ws.recv()=>match frame?.ok()?{
                 Message::Pong(_)=>awaiting=false,
                 Message::Ping(_)=>{},
-                // tungstenite queued the close acknowledgement when it read
-                // the peer's frame. Sending a second close would discard it.
-                Message::Close(_)=>{
-                    let _=timeout(Duration::from_secs(2),ws.flush()).await;
-                    return Some(());
-                },
+                Message::Close(_)=>return acknowledge_close(ws).await,
                 _=>return None,
             },
         }

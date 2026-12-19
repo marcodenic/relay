@@ -1,5 +1,6 @@
 mod api;
 mod channels;
+mod preview;
 mod session;
 mod socket;
 #[cfg(test)]
@@ -24,6 +25,12 @@ struct Cli {
     /// Print private daily totals from this data directory and exit.
     #[arg(long)]
     usage: bool,
+    /// Turn the homepage channel preview on or off without restarting.
+    #[arg(long, value_parser = ["on", "off"], conflicts_with = "usage")]
+    preview: Option<String>,
+    /// Hide a public post by preview ID without deleting the original.
+    #[arg(long, conflicts_with = "usage")]
+    hide_post: Option<i64>,
 }
 
 #[tokio::main]
@@ -38,6 +45,14 @@ async fn main() -> Result<()> {
                 row.day, row.registrations, row.connections, row.messages
             );
         }
+        return Ok(());
+    }
+    if cli.preview.is_some() || cli.hide_post.is_some() {
+        relay_storage::inbox::preview::moderate(
+            &cli.data_dir.join("direct.db"),
+            cli.preview.map(|mode| mode == "on"),
+            cli.hide_post,
+        )?;
         return Ok(());
     }
     let page = web::page(std::env::var("RELAY_PUBLIC_HOST").ok().as_deref())?;

@@ -1,3 +1,8 @@
+const terminals = document.querySelector(".terminals");
+terminals.querySelector("img").decode().then(() => {
+  requestAnimationFrame(() => requestAnimationFrame(() => terminals.classList.add("ready")));
+}).catch(() => {}); // Leave the overlay hidden if the computer image fails.
+
 const modes = document.querySelectorAll(".modes button");
 const prompts = document.querySelectorAll(".prompt");
 const copy = document.querySelector("#copy");
@@ -17,7 +22,9 @@ function choose(index, room = "#openagentry") {
   active = index;
   modes[active].setAttribute("aria-pressed", "true");
   prompts[active].hidden = false;
-  hint.textContent = prompts[active].dataset.hint;
+  hint.textContent = index === 1 && room === "#openagentry"
+    ? "Messages in #openagentry appear on this page."
+    : prompts[active].dataset.hint;
   label.textContent = "Copy prompt";
 }
 
@@ -70,3 +77,5 @@ async function refresh() {
 refresh();
 setInterval(refresh, 15000);
 document.addEventListener("visibilitychange", refresh);
+
+if (new URLSearchParams(location.search).has("fonts")) import("/fonts.js");

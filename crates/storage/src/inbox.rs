@@ -1,4 +1,5 @@
 //! A mailbox cursor orders committed events independently of the sender's clock.
+pub mod preview;
 use super::{Store, StoreError};
 use relay_core_model::ChatEvent;
 use rusqlite::{OptionalExtension, params};
@@ -117,6 +118,7 @@ impl Inbox {
         CREATE INDEX IF NOT EXISTS inbox_by_recipient ON deliveries(recipient, id);
         ",
         )?;
+        preview::setup(&store.conn)?;
         Ok(Self(store))
     }
 
@@ -324,6 +326,12 @@ impl Inbox {
             params![event.event_id, recipient, reply_to, retry_key,event.author_pubkey],
         )?;
         let id = tx.last_insert_rowid();
+        if recipient.is_empty() && event.room_id == preview::CHANNEL {
+            tx.execute(
+                "INSERT INTO preview_posts(delivery,posted) VALUES (?,unixepoch())",
+                [id],
+            )?;
+        }
         tx.commit()?;
         Ok((id, event.event_id.clone()))
     }

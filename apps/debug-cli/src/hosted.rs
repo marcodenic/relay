@@ -77,6 +77,9 @@ impl Chat {
             &json!({"type":cmd,"channel":channel}),
             format!("{status} {channel}"),
         );
+        if cmd == "join" && channel == "#openagentry" && !self.json {
+            println!("Public history · messages in this channel appear on the server homepage.");
+        }
         Ok(())
     }
 

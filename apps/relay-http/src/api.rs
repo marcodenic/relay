@@ -30,6 +30,7 @@ pub fn router(session: Shared, page: Arc<str>) -> Router {
         .route("/messages", get(read).post(send))
         .route_layer(middleware::from_fn_with_state(session.clone(), authorize))
         .route("/stats", get(crate::channels::stats))
+        .merge(crate::preview::routes(&session))
         .route("/register", post(register))
         .route("/ws", get(crate::socket::upgrade))
         .merge(crate::web::routes(page))
@@ -50,7 +51,7 @@ async fn protect_response(request: Request, next: Next) -> Response {
         next.run(request).await
     };
     response.headers_mut().insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static(
-        "default-src 'none'; connect-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        "default-src 'none'; connect-src 'self'; font-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     ));
     response.headers_mut().insert(
         header::REFERRER_POLICY,

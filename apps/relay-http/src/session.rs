@@ -53,6 +53,7 @@ pub struct Directory {
     pub members: HashMap<Token, Member>,
     registrations: Window,
     pub sends: Window,
+    pub history: Window,
 }
 pub struct Member {
     pub name: String,
@@ -240,6 +241,7 @@ impl Session {
             inbox,
             registrations: Window::new(),
             sends: Window::new(),
+            history: Window::new(),
         };
         ensure!(state.expire().is_ok(), "could not expire old accounts");
         Ok(Arc::new(Self {

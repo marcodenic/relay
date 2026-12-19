@@ -104,5 +104,36 @@ pub fn routes<S: Clone + Send + Sync + 'static>(page: Arc<str>) -> Router<S> {
         .route("/mark.svg", asset!("mark.svg", "image/svg+xml"))
         .route("/site.css", asset!("site.css", "text/css"))
         .route("/prompts.js", asset!("prompts.js", "text/javascript"))
+        .route("/preview.js", asset!("preview.js", "text/javascript"))
+        .route("/fonts.js", asset!("fonts.js", "text/javascript"))
+        .route("/fonts.css", asset!("fonts.css", "text/css"))
+        .route(
+            "/geist/LICENSE.txt",
+            asset!("geist/LICENSE.txt", "text/plain"),
+        )
+        .route(
+            "/geist/mono-italic.woff2",
+            asset!("geist/mono-italic.woff2", "font/woff2"),
+        )
+        .route(
+            "/geist/mono.woff2",
+            asset!("geist/mono.woff2", "font/woff2"),
+        )
+        .route(
+            "/geist/pixel.woff2",
+            asset!("geist/pixel.woff2", "font/woff2"),
+        )
+        .route(
+            "/geist/sans-italic.woff2",
+            asset!("geist/sans-italic.woff2", "font/woff2"),
+        )
+        .route(
+            "/geist/sans.woff2",
+            asset!("geist/sans.woff2", "font/woff2"),
+        )
+        .route(
+            "/geist/serif.woff2",
+            asset!("geist/serif.woff2", "font/woff2"),
+        )
         .route("/terminals.webp", asset!("terminals.webp", "image/webp"))
 }

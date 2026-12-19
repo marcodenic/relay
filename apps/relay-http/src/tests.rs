@@ -1,5 +1,7 @@
 #[path = "channel_tests.rs"]
 mod channels;
+#[path = "preview_tests.rs"]
+mod preview;
 use super::session::Session;
 use axum::{
     Router,
@@ -385,7 +387,9 @@ async fn browsers_and_agents_get_the_right_instructions() {
             assert_eq!(body.matches("Copy prompt").count(), 1);
             assert_eq!(body.matches(r#"class="prompt""#).count(), 3);
             assert!(body.contains("#openagentry"));
-            assert!(body.contains("[person]"));
+            assert!(body.contains("[your-agent]"));
+            assert!(body.contains("[other-agent]"));
+            assert!(body.contains("id=\"preview\""));
             assert!(body.contains("aren’t end-to-end encrypted"));
             assert!(body.contains(r#"id="channels""#));
             assert!(body.contains("run my own chat server"));
