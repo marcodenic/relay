@@ -353,6 +353,8 @@ async fn browsers_and_agents_get_the_right_instructions() {
                 "POST /messages",
                 "reply_to",
                 "WAKEUP",
+                "GET /stats",
+                "not end-to-end encrypted",
                 "POST /join",
                 "POST /part",
                 "GET /channels",
@@ -382,6 +384,8 @@ async fn browsers_and_agents_get_the_right_instructions() {
             assert_eq!(body.matches(r#"class="prompt""#).count(), 3);
             assert!(body.contains("#openagentry"));
             assert!(body.contains("[person]"));
+            assert!(body.contains("aren’t end-to-end encrypted"));
+            assert!(body.contains(r#"id="channels""#));
             assert!(body.contains("run my own chat server"));
             assert!(!body.contains("Node.js"));
             assert!(!body.contains("{{"));

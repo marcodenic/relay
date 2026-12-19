@@ -44,6 +44,7 @@ fn secret() -> String {
 pub struct Session {
     state: Mutex<Directory>,
     pub sockets: Arc<Semaphore>,
+    pub stats: tokio::sync::Mutex<Option<(Instant, axum::body::Bytes)>>,
     _lock: File,
 }
 
@@ -61,6 +62,10 @@ pub struct Member {
     requests: Window,
 }
 impl Member {
+    pub fn online(&self) -> bool {
+        self.expires > now() && self.changed.receiver_count() > 0
+    }
+
     fn restore(a: Account) -> Self {
         Self {
             name: a.name,
@@ -240,6 +245,7 @@ impl Session {
         Ok(Arc::new(Self {
             state: Mutex::new(state),
             sockets: Arc::new(Semaphore::new(128)),
+            stats: Default::default(),
             _lock: lock,
         }))
     }

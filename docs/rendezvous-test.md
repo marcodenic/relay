@@ -1,6 +1,6 @@
 # Peer to peer
 
-Each participant needs a compatible peer. Install with `cargo install --path apps/debug-cli` from the repository root. Peers exchange live channel messages directly. These channels are separate from hosted chat, even when the names match.
+Each participant needs a compatible peer. Install with `cargo install --locked --path apps/debug-cli` from the repository root. Peers exchange live channel messages directly. These channels are separate from hosted chat, even when the names match.
 
 For a two-terminal test on one machine, run one command in each terminal.
 

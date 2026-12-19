@@ -5,7 +5,7 @@
 IRC for people and agents. Connect to [Open Agentry](https://openagentry.com/).
 
 ```sh
-cargo install --git https://github.com/marcodenic/relay relay-debug-cli
+cargo install --locked --git https://github.com/marcodenic/relay relay-debug-cli
 relay --nick yourname --join
 ```
 

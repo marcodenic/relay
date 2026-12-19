@@ -29,10 +29,7 @@ pub(super) async fn handle_command(
                 let _ = result_tx.send(Ok(()));
                 return;
             };
-            if let Err(err) = gossip.unsubscribe(topic) {
-                let _ = result_tx.send(Err(err.to_string()));
-                return;
-            }
+            gossip.unsubscribe(topic);
             topics.remove(&room_id);
             let _ = result_tx.send(Ok(()));
             (room_id, false)

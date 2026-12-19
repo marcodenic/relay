@@ -72,7 +72,7 @@ async fn failed_publish_does_not_emit_event_for_persistence() {
         SendOutcome::Failed { room_id, reason } => {
             assert_eq!(room_id, "#global");
             assert!(
-                reason.contains("InsufficientPeers"),
+                reason.contains("NoPeersSubscribedToTopic"),
                 "unexpected failure reason: {reason}"
             );
         }
@@ -111,10 +111,9 @@ async fn wait_for_subscription(log_rx: &mut mpsc::Receiver<NetworkEvent>) {
                 room_id,
                 subscribed: true,
             } = event.detail
+                && room_id == "#global"
             {
-                if room_id == "#global" {
-                    return;
-                }
+                return;
             }
         }
         panic!("log channel closed before subscription event");

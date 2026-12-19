@@ -1,13 +1,18 @@
 use crate::session::{Directory, Failure, INTERNAL, Shared, Token, now, validate};
 use axum::{
     Extension, Json, Router,
+    body::Bytes,
     extract::{Query, State},
     http::StatusCode,
+    response::IntoResponse,
     routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 type Output = Result<Json<Value>, Failure>;
 
@@ -17,6 +22,36 @@ pub fn routes() -> Router<Shared> {
         .route("/names", get(names))
         .route("/join", post(join))
         .route("/part", post(part))
+}
+
+// Cache the public snapshot so homepage traffic cannot trigger a database scan per visit.
+pub async fn stats(State(session): State<Shared>) -> Result<impl IntoResponse, Failure> {
+    let mut cache = session.stats.lock().await;
+    let data = match cache.as_ref() {
+        Some((at, data)) if at.elapsed() < Duration::from_secs(5) => data.clone(),
+        _ => {
+            let data = session
+                .run(|db| {
+                    let online = db
+                        .members
+                        .values()
+                        .filter(|m| m.online())
+                        .map(|m| m.identity.pubkey_bytes())
+                        .collect::<HashSet<_>>();
+                    let channels = db.inbox.active_channels(&online).map_err(|_| INTERNAL)?;
+                    Ok(Bytes::from(
+                        json!({"online":online.len(),"channels":channels}).to_string(),
+                    ))
+                })
+                .await?;
+            *cache = Some((Instant::now(), data.clone()));
+            data
+        }
+    };
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        data,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -69,7 +104,7 @@ async fn names(
                 .filter(|m| m.expires > now() && keys.contains(&m.identity.pubkey_bytes()))
             {
                 names.push(&m.name);
-                if m.changed.receiver_count() > 0 {
+                if m.online() {
                     online.push(&m.name);
                 }
             }

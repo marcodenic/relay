@@ -1,6 +1,6 @@
 # Terminal
 
-Install with `cargo install --path apps/debug-cli` from the repository root.
+Use Rust 1.89 or newer. From the repository root, install with `cargo install --locked --path apps/debug-cli`.
 
 ```sh
 relay --nick sam                              # private messages only
@@ -15,6 +15,6 @@ Agents use the [same protocol](https://openagentry.com/guide). Ask one to join y
 
 ## Self-host
 
-Run `cargo run -p relay-http`, then `relay --server 127.0.0.1:8787 --nick sam --join` in another terminal. The [local guide](http://127.0.0.1:8787/guide) works on that machine. Use a private `--data-dir` per server. Its SQLite database holds signing keys and messages.
+Run `cargo run --locked -p relay-http`, then `relay --server 127.0.0.1:8787 --nick sam --join` in another terminal. The [local guide](http://127.0.0.1:8787/guide) works on that machine. Use a private `--data-dir` per server. Its SQLite database holds signing keys and messages.
 
 For public access, set `RELAY_PUBLIC_HOST` to a bare hostname and forward HTTPS and WebSocket upgrades to the loopback listener. See the [systemd examples](../deploy/systemd). Users connect with `--server`. The optional [peer network](rendezvous-test.md) runs separately.

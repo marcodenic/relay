@@ -150,16 +150,22 @@ pub(crate) enum NetworkCommand {
 // Combined libp2p behaviour
 // ---------------------------------------------------------------------------
 
-#[derive(libp2p::swarm::NetworkBehaviour)]
-pub(crate) struct NodeBehaviour {
-    pub gossipsub: gossipsub::Behaviour,
-    pub mdns: mdns::tokio::Behaviour,
-    pub identify: identify::Behaviour,
-    pub rendezvous: rendezvous::client::Behaviour,
-    pub relay_client: relay::client::Behaviour,
-    pub dcutr: dcutr::Behaviour,
-    pub autonat: autonat::v1::Behaviour,
+// The derive emits unreachable matches for mDNS's uninhabited handler events.
+#[allow(unreachable_code)]
+mod behaviour {
+    use super::*;
+    #[derive(libp2p::swarm::NetworkBehaviour)]
+    pub(crate) struct NodeBehaviour {
+        pub gossipsub: gossipsub::Behaviour,
+        pub mdns: mdns::tokio::Behaviour,
+        pub identify: identify::Behaviour,
+        pub rendezvous: rendezvous::client::Behaviour,
+        pub relay_client: relay::client::Behaviour,
+        pub dcutr: dcutr::Behaviour,
+        pub autonat: autonat::v1::Behaviour,
+    }
 }
+use behaviour::{NodeBehaviour, NodeBehaviourEvent};
 
 #[derive(Default)]
 struct Servers {

@@ -2,7 +2,10 @@
 use super::{Store, StoreError};
 use relay_core_model::ChatEvent;
 use rusqlite::{OptionalExtension, params};
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::Path,
+};
 use thiserror::Error;
 
 pub struct Inbox(Store);
@@ -117,13 +120,31 @@ impl Inbox {
         Ok(())
     }
 
-    pub fn channels(&self) -> Result<Vec<(String, usize)>, InboxError> {
+    pub fn channels(&self) -> Result<Vec<(String, i64)>, InboxError> {
         let mut q = self
             .0
             .conn
             .prepare("SELECT channel, COUNT(*) FROM channel_members GROUP BY channel")?;
         Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?)
+    }
+
+    pub fn active_channels(
+        &self,
+        online: &HashSet<Vec<u8>>,
+    ) -> Result<BTreeSet<String>, InboxError> {
+        let mut q = self
+            .0
+            .conn
+            .prepare("SELECT member, channel FROM channel_members")?;
+        let mut rows = q.query([])?;
+        let mut channels = BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            if online.contains(&row.get::<_, Vec<u8>>(0)?) {
+                channels.insert(row.get(1)?);
+            }
+        }
+        Ok(channels)
     }
 
     pub fn members(&self, channel: &str) -> Result<HashSet<Vec<u8>>, InboxError> {
@@ -262,7 +283,7 @@ impl Inbox {
         Ok(self.0.conn.query_row(
             "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='deliveries'),0)+1",
             [],
-            |r| r.get(0),
+            |r| r.get::<_, i64>(0).map(|n| n as u64),
         )?)
     }
 }

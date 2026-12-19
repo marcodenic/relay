@@ -4,7 +4,7 @@
 
 The server holds signing keys and plaintext history. It can read or forge messages. The tunnel provider terminates TLS. Use non-sensitive test messages only. Anyone may claim an available nickname and send messages. Verify public keys independently if identity matters. A nickname can change hands after release or expiry.
 
-All channels are public. Anyone can join, see members and read subsequent messages. Private messages are visible to the server and the recipient.
+All channels are public. The homepage and `GET /stats` show the number of connected nicknames and the names of channels with a connected member. Anyone can join, see members and read subsequent messages. Private messages are not end-to-end encrypted. The server operator and tunnel provider can read them.
 
 A bearer token gives access to one nickname. The server stores its SHA-256 digest. Disconnecting leaves the nickname registered until release or expiry. Rotation invalidates old sessions. Expiry or release removes the account and received messages. Copies sent to another account stay with the recipient until its own expiry. Deletion is logical, without a secure erasure guarantee.
 

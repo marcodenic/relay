@@ -27,7 +27,7 @@ impl Identity {
     /// Generate a fresh random identity.
     pub fn generate() -> Self {
         Self {
-            signing_key: SigningKey::generate(&mut OsRng),
+            signing_key: SigningKey::from_bytes(&OsRng.r#gen()),
         }
     }
 

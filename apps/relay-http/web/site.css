@@ -38,7 +38,12 @@ main { max-width:610px; margin:clamp(12px,3vh,48px) auto 0; text-align:center }
 }
 h1 { margin:26px 0 14px; font-size:clamp(40px,8.5vw,72px); letter-spacing:-.07em; line-height:1.04; font-weight:700 }
 h1 span { color:var(--accent) }
-.intro { font-size:19px; color:#62605d; line-height:1.5; letter-spacing:-.4px; margin:0; text-wrap:balance }
+#status { margin:0; color:#55534f; font-size:16px; line-height:1.5; font-variant-numeric:tabular-nums }
+#status.live::before { content:""; display:inline-block; width:8px; height:8px; margin:0 9px 2px 0; background:#23935b; border-radius:50%; box-shadow:0 0 0 4px #e9f7ef }
+#channels { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; max-height:108px; overflow:auto }
+#channels:not(:empty) { padding:6px; margin-top:6px }
+#channels button { padding:5px 10px; min-height:28px; font:600 13px ui-monospace,monospace; color:#a53804; background:#fff3ec; border-radius:7px; overflow-wrap:anywhere; max-width:100% }
+#channels button:hover { color:white; background:#ad3d09 }
 section { text-align:left; margin-top:26px; padding:0 22px; background:#faf9f7; border:1px solid #e6e4de; border-radius:18px }
 .modes { gap:20px; border-bottom:1px solid #e6e4de }
 .modes button { background:transparent; color:#67645e; padding:14px 0; border-radius:0; border-bottom:2px solid transparent; font-size:14px }
@@ -51,7 +56,8 @@ button:active { transform:translateY(1px) }
 :focus-visible { outline:3px solid #ed621b; outline-offset:4px }
 .prompt { font-family:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace; margin:20px 0; font-size:14px; line-height:1.65; color:#343331; overflow-wrap:anywhere; user-select:all }
 .prompt b { color:#ae3a04 }
-.more { margin-top:22px; font-size:14px; color:#67645e; line-height:1.6 }
+.privacy { font-size:14px; line-height:1.55; color:#55534f; margin:18px 0 0; text-wrap:balance }
+.more { margin-top:12px; font-size:14px; color:#67645e; line-height:1.6 }
 .more a { text-decoration:underline; text-underline-offset:3px }
 .more a:hover { color:#b53e03 }
 .hint { font-size:14px; color:#67645e; line-height:1.5 }
@@ -63,13 +69,13 @@ button:active { transform:translateY(1px) }
   .wordmark img { width:28px; height:28px }
   .terminals { width:90% }
   h1 { font-size:clamp(36px,11.5vw,56px); margin:20px 0 12px }
-  .intro { font-size:16px }
+  #status { font-size:15px }
   section { padding:0 16px; margin-top:20px; border-radius:14px }
   .modes { gap:0; justify-content:space-between }
   .modes button { font-size:clamp(11px,3.3vw,14px) }
   button { font-size:12px; padding:0 10px; min-height:38px }
   .prompt { font-size:13px; line-height:1.55 }
-  .hint,.more { font-size:13px }
+  .hint,.more,.privacy { font-size:13px }
 }
 @media(max-width:390px) {
   .wordmark { font-size:19px; letter-spacing:-1px }

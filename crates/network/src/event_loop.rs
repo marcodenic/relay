@@ -274,24 +274,23 @@ pub(crate) async fn run_event_loop(
                         // registered with yet, register now.
                         if servers.rendezvous.contains_key(&peer_id)
                             && !registered_servers.contains(&peer_id)
+                            && let Some(ns) = servers.namespace.clone()
                         {
-                            if let Some(ns) = servers.namespace.clone() {
-                                let server_str = peer_id.to_string();
-                                let _ = log_tx
-                                    .send(next_event(
-                                        NetworkEventDetail::RendezvousRegisterStart {
-                                            namespace: rendezvous_namespace.clone(),
-                                            server: server_str,
-                                        },
-                                    ))
-                                    .await;
+                            let server_str = peer_id.to_string();
+                            let _ = log_tx
+                                .send(next_event(
+                                    NetworkEventDetail::RendezvousRegisterStart {
+                                        namespace: rendezvous_namespace.clone(),
+                                        server: server_str,
+                                    },
+                                ))
+                                .await;
 
-                                let _ = swarm.behaviour_mut().rendezvous.register(
-                                    ns,
-                                    peer_id,
-                                    None,
-                                );
-                            }
+                            let _ = swarm.behaviour_mut().rendezvous.register(
+                                ns,
+                                peer_id,
+                                None,
+                            );
                         }
                     }
 
@@ -609,10 +608,10 @@ pub(crate) async fn run_event_loop(
                 }
 
                 for (server_pid, addr) in &servers.relays {
-                    if !connected.contains(server_pid) {
-                        if let Err(e) = swarm.dial(addr.clone()) {
-                            debug!(%server_pid, %e, "relay reconnect dial failed");
-                        }
+                    if !connected.contains(server_pid)
+                        && let Err(e) = swarm.dial(addr.clone())
+                    {
+                        debug!(%server_pid, %e, "relay reconnect dial failed");
                     }
                 }
             }

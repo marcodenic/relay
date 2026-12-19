@@ -75,3 +75,35 @@ async fn channel_access_and_history_follow_membership() {
         json!([{"name":"#else","members":1,"joined":true}])
     );
 }
+
+#[tokio::test]
+async fn public_stats_count_unique_listeners_and_only_their_channels() {
+    use crate::{api::subscribe, session::digest};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let session = Session::open(&tmp.path().join("stats")).unwrap();
+    let app = router(session.clone());
+    let a = participant(&app, "alpha").await;
+    let b = participant(&app, "bravo").await;
+    for (who, name) in [
+        (&a, "#Music"),
+        (&a, "#chess"),
+        (&b, "#music"),
+        (&b, "#empty"),
+    ] {
+        request(&app, who, "/join", json!({"channel":name}), 200).await;
+    }
+    let key = digest(a.strip_prefix("Bearer ").unwrap());
+    let first = subscribe(&session, key).await.unwrap();
+    let second = subscribe(&session, key).await.unwrap();
+    assert_eq!(
+        request(&app, "", "/stats", Value::Null, 200).await,
+        json!({"online":1,"channels":["#chess","#music"]})
+    );
+    drop((first, second));
+    session.stats.lock().await.take();
+    assert_eq!(
+        request(&app, "", "/stats", Value::Null, 200).await,
+        json!({"online":0,"channels":[]})
+    );
+}

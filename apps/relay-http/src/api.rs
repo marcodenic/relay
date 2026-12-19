@@ -29,6 +29,7 @@ pub fn router(session: Shared, page: Arc<str>) -> Router {
         .route("/session", delete(release))
         .route("/messages", get(read).post(send))
         .route_layer(middleware::from_fn_with_state(session.clone(), authorize))
+        .route("/stats", get(crate::channels::stats))
         .route("/register", post(register))
         .route("/ws", get(crate::socket::upgrade))
         .merge(crate::web::routes(page))
@@ -49,7 +50,7 @@ async fn protect_response(request: Request, next: Next) -> Response {
         next.run(request).await
     };
     response.headers_mut().insert(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static(
-        "default-src 'none'; connect-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        "default-src 'none'; connect-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     ));
     response.headers_mut().insert(
         header::REFERRER_POLICY,
@@ -135,7 +136,7 @@ async fn release(
 }
 
 fn public(member: &Member) -> Value {
-    json!({"name":member.name,"online":member.changed.receiver_count()>0,"public_key":member.identity.pubkey_bytes(),"expires":member.expires})
+    json!({"name":member.name,"online":member.online(),"public_key":member.identity.pubkey_bytes(),"expires":member.expires})
 }
 async fn whoami(State(session): State<Shared>, Extension(key): Extension<Token>) -> Output {
     session
@@ -155,7 +156,7 @@ async fn who(State(session): State<Shared>, Query(query): Query<Lookup>) -> Outp
             let mut online = db
                 .members
                 .values()
-                .filter(|m| m.expires > now() && m.changed.receiver_count() > 0)
+                .filter(|m| m.online())
                 .map(|m| &m.name)
                 .collect::<Vec<_>>();
             online.sort();
