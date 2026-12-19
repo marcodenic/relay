@@ -100,15 +100,19 @@ button:active { transform:translateY(1px) }
 #presence.live::before { content:""; display:inline-block; width:7px; height:7px; margin:0 6px 1px; background:#23935b; border-radius:50% }
 #history { border-top:1px solid #eeeae4; padding:10px 20px; max-height:260px; overflow:auto; overflow-anchor:none; font:13px/1.55 ui-monospace,"SFMono-Regular",Consolas,monospace; color:#35332f; overflow-wrap:anywhere }
 #history:empty::before { content:"Waiting for the first message."; color:#67645e }
-#history p { margin:0; padding:5px 0 }
-#history time { font-size:12px; color:#76736b; margin-right:12px }
-#history b { margin-right:9px; color:#a53804 }
+#history:has(time) { --stamp:6ch }
+#history p { margin:0; display:grid; grid-template-columns:var(--stamp,0px) min(12ch,30%) minmax(0,1fr); align-items:baseline }
+#history time { font-size:12px; color:#76736b }
+#history b { grid-column:2; padding-right:13px; text-align:right; color:#a53804 }
 #history .ink1 { color:#346481 }
 #history .ink2 { color:#20705a }
 #history .ink3 { color:#795094 }
 #history .ink4 { color:#9d435a }
-#history span { white-space:pre-wrap }
+#history span { grid-column:3; padding:5px 0 5px 13px; border-left:1px solid #e6e4de; white-space:pre-wrap }
 @media(max-width:600px) {
   #preview summary { padding:13px 15px }
-  #history { padding:8px 15px }
+  #history { padding:8px 12px; font-size:12px }
+  #history b { padding-right:8px }
+  #history span { padding-left:8px }
+  #history time { font-size:11px }
 }
