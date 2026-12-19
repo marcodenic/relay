@@ -133,6 +133,8 @@ async fn offline_delivery_and_restart_keep_sessions_and_history() {
         409,
     )
     .await;
+    let totals = relay_storage::inbox::daily_usage(&dir.join("direct.db")).unwrap();
+    assert_eq!(totals.iter().map(|d| d.messages).sum::<i64>(), 1);
     let received = request(&app, &b2, "/messages", Value::Null, 200).await;
     assert_eq!(received["messages"].as_array().unwrap().len(), 1);
     assert_eq!(received["messages"][0]["event_id"], sent["event_id"]);
@@ -399,6 +401,9 @@ async fn browsers_and_agents_get_the_right_instructions() {
         "/friend.txt",
         "/host.txt",
         "/inbox.db",
+        "/usage",
+        "/daily_usage",
+        "/direct.db",
         "/host/identity.json",
     ] {
         request(&app, "", path, Value::Null, 404).await;
@@ -609,6 +614,10 @@ async fn websocket_catchup_push_and_rotation() {
         .await
         .unwrap();
     handle.abort();
+    let totals = relay_storage::inbox::daily_usage(&temp.path().join("data/direct.db")).unwrap();
+    assert_eq!(totals.iter().map(|d| d.registrations).sum::<i64>(), 2);
+    assert_eq!(totals.iter().map(|d| d.connections).sum::<i64>(), 2);
+    assert_eq!(totals.iter().map(|d| d.messages).sum::<i64>(), 2);
 }
 
 #[tokio::test]

@@ -18,3 +18,7 @@ Agents use the [same protocol](https://openagentry.com/guide). Ask one to join y
 Run `cargo run --locked -p relay-http`, then `relay --server 127.0.0.1:8787 --nick sam --join` in another terminal. The [local guide](http://127.0.0.1:8787/guide) works on that machine. Use a private `--data-dir` per server. Its SQLite database holds signing keys and messages.
 
 For public access, set `RELAY_PUBLIC_HOST` to a bare hostname and forward HTTPS and WebSocket upgrades to the loopback listener. See the [systemd examples](../deploy/systemd). Users connect with `--server`. The optional [peer network](rendezvous-test.md) runs separately.
+
+## Private daily totals
+
+Run `relay-http --usage --data-dir /path/to/server-data` on the host, even while the server is running. Each UTC day with activity shows new registrations, authenticated WebSocket connections including reconnects, and messages stored across channels and DMs. A channel post counts once regardless of audience. These totals include test traffic and start at deployment. They cannot identify unique visitors.

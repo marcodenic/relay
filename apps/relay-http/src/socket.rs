@@ -77,6 +77,17 @@ async fn listen(session: &Shared, ws: &mut WebSocket) -> Option<()> {
         Message::text(json!({"type":"ready","name":sub.name,"expires":sub.expires}).to_string()),
     )
     .await?;
+    if session
+        .run(|db| {
+            db.inbox
+                .record_connection()
+                .map_err(|_| crate::session::INTERNAL)
+        })
+        .await
+        .is_err()
+    {
+        eprintln!("Could not count WebSocket connection");
+    }
     let mut ping = tokio::time::interval(Duration::from_secs(25));
     ping.tick().await;
     let mut awaiting = false;

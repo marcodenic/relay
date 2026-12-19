@@ -10,6 +10,31 @@ use thiserror::Error;
 
 pub struct Inbox(Store);
 
+pub struct DailyUsage {
+    pub day: String,
+    pub registrations: i64,
+    pub connections: i64,
+    pub messages: i64,
+}
+
+/// Read totals without acquiring the server lock or creating a new database.
+pub fn daily_usage(path: &Path) -> Result<Vec<DailyUsage>, InboxError> {
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut query = db.prepare(
+        "SELECT day, registrations, connections, messages FROM daily_usage ORDER BY day DESC",
+    )?;
+    let rows = query.query_map([], |row| {
+        Ok(DailyUsage {
+            day: row.get(0)?,
+            registrations: row.get(1)?,
+            connections: row.get(2)?,
+            messages: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Private server-side state for one leased nickname. Never returned by the API.
 pub struct Account {
     pub name: String,
@@ -63,6 +88,21 @@ impl Inbox {
             retry_key TEXT,
             UNIQUE(sender, retry_key)
         );
+        -- Count committed inserts only. Retries, renames and replays don't insert.
+        CREATE TABLE IF NOT EXISTS daily_usage (
+            day TEXT PRIMARY KEY NOT NULL DEFAULT (date('now')),
+            registrations INTEGER NOT NULL DEFAULT 0,
+            connections INTEGER NOT NULL DEFAULT 0,
+            messages INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TRIGGER IF NOT EXISTS count_registration AFTER INSERT ON accounts BEGIN
+            INSERT INTO daily_usage(registrations) VALUES (1)
+            ON CONFLICT(day) DO UPDATE SET registrations=registrations+1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS count_message AFTER INSERT ON deliveries BEGIN
+            INSERT INTO daily_usage(messages) VALUES (1)
+            ON CONFLICT(day) DO UPDATE SET messages=messages+1;
+        END;
         CREATE TABLE IF NOT EXISTS channel_members (
             channel TEXT NOT NULL,
             member BLOB NOT NULL,
@@ -78,6 +118,15 @@ impl Inbox {
         ",
         )?;
         Ok(Self(store))
+    }
+
+    pub fn record_connection(&self) -> Result<(), InboxError> {
+        self.0.conn.execute(
+            "INSERT INTO daily_usage(connections) VALUES (1)
+             ON CONFLICT(day) DO UPDATE SET connections=connections+1",
+            [],
+        )?;
+        Ok(())
     }
 
     pub fn accounts(&self) -> Result<Vec<Account>, InboxError> {
