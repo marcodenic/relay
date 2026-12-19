@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "apps/debug-cli",
+    "apps/operator",
     "apps/relay-http",
     "apps/relay-p2p",
     "crates/app-services",

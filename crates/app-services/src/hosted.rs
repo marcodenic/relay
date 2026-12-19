@@ -60,27 +60,34 @@ async fn request(req: RequestBuilder) -> Result<Value> {
 }
 
 impl Hosted {
-    pub async fn register(server: &str, nick: &str) -> Result<Self> {
+    pub fn with_token(server: &str, token: String) -> Result<Self> {
         let origin = origin(server)?;
         let http = Client::builder()
             .redirect(Policy::none())
             .user_agent("Relay/0.1")
             .timeout(Duration::from_secs(12))
             .build()?;
-        let response = request(
-            http.post(origin.join("register")?)
-                .json(&json!({"name":nick})),
-        )
-        .await?;
-        let token = response["token"]
-            .as_str()
-            .context("missing session token")?
-            .to_owned();
         Ok(Self {
             http,
             origin,
             token,
         })
+    }
+
+    pub async fn register(server: &str, nick: &str) -> Result<Self> {
+        let mut client = Self::with_token(server, String::new())?;
+        let response = request(
+            client
+                .http
+                .post(client.endpoint("register"))
+                .json(&json!({"name":nick})),
+        )
+        .await?;
+        client.token = response["token"]
+            .as_str()
+            .context("missing session token")?
+            .to_owned();
+        Ok(client)
     }
 
     pub async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
@@ -119,7 +126,7 @@ impl Hosted {
         Ok(())
     }
 
-    pub async fn listen(&self, mut emit: impl FnMut(Value)) -> Result<()> {
+    pub async fn listen(&self, mut after: u64, mut emit: impl FnMut(Value)) -> Result<()> {
         let mut url = self.endpoint("ws");
         url.set_scheme(if self.origin.scheme() == "https" {
             "wss"
@@ -127,7 +134,6 @@ impl Hosted {
             "ws"
         })
         .unwrap();
-        let mut after = 0;
         let mut delay = 1;
         loop {
             let connect = async {
@@ -145,6 +151,7 @@ impl Hosted {
                     let event: Value = serde_json::from_str(&text)?;
                     match event["type"].as_str() {
                         Some("ready") => delay = 1,
+                        Some("join" | "part" | "nick" | "quit" | "resync") => {}
                         Some("message") => {
                             let id = event["message"]["id"]
                                 .as_u64()

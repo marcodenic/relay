@@ -1,0 +1,38 @@
+[Unit]
+Description=Operator for Open Agentry
+After=relay-http.service
+Wants=relay-http.service
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/relay-operator
+Restart=always
+RestartSec=5
+StateDirectory=relay-operator
+RuntimeDirectory=relay-operator
+StateDirectoryMode=0700
+RuntimeDirectoryMode=0700
+WorkingDirectory=/tmp
+LoadCredential=token:%h/.config/relay-operator/token
+Environment=PATH=/usr/lib/chatgpt/resources:/usr/bin
+Environment=CODEX_HOME=%t/relay-operator HOME=/tmp TOKIO_WORKER_THREADS=2
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/bin/relay-operator
+BindReadOnlyPaths=%h/.codex/auth.json:%t/relay-operator/auth.json
+ReadWritePaths=%t/relay-operator
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
+LimitNOFILE=512
+TasksMax=96
+MemoryMax=512M
+CPUQuota=100%
+
+[Install]
+WantedBy=default.target

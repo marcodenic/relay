@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -117,6 +118,30 @@ async fn names(
         .await
 }
 
+impl Directory {
+    // Route live events only to fellow members, never through public history.
+    pub fn announce(&self, room: &str, actor: &[u8], kind: &str, name: &str, new: Option<&str>) {
+        let Ok(keys) = self.inbox.members(room) else {
+            return;
+        };
+        let mut data = json!({"type":kind,"channel":room,"name":name});
+        if let Some(new) = new {
+            data["new_name"] = json!(new);
+        }
+        let frame: Arc<str> = data.to_string().into();
+        for m in self
+            .members
+            .values()
+            .filter(|m| m.presence.receiver_count() > 0)
+        {
+            let key = m.identity.pubkey_bytes();
+            if key != actor && keys.contains(&key) {
+                let _ = m.presence.send(frame.clone());
+            }
+        }
+    }
+}
+
 async fn join(
     State(session): State<Shared>,
     Extension(key): Extension<Token>,
@@ -132,6 +157,7 @@ async fn join(
                     return Err((StatusCode::CONFLICT, "leave another channel first"));
                 }
                 db.inbox.join(&member, &channel).map_err(|_| INTERNAL)?;
+                db.announce(&channel, &member, "join", &db.member(&key)?.name, None);
             }
             Ok(Json(json!({"channel":channel})))
         })
@@ -147,7 +173,15 @@ async fn part(
     session
         .run(move |db| {
             let member = db.member(&key)?.identity.pubkey_bytes();
-            db.inbox.part(&member, &channel).map_err(|_| INTERNAL)?;
+            if db
+                .inbox
+                .joined(&member)
+                .map_err(|_| INTERNAL)?
+                .contains(&channel)
+            {
+                db.inbox.part(&member, &channel).map_err(|_| INTERNAL)?;
+                db.announce(&channel, &member, "part", &db.member(&key)?.name, None);
+            }
             Ok(Json(json!({"channel":channel})))
         })
         .await

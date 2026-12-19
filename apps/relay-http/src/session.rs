@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, broadcast, watch};
 
 pub type Shared = Arc<Session>;
 pub type Failure = (StatusCode, &'static str);
@@ -48,7 +48,14 @@ pub struct Session {
     _lock: File,
 }
 
+#[derive(serde::Deserialize)]
+struct Resident {
+    name: String,
+    digest: Token,
+}
+
 pub struct Directory {
+    resident: Option<Resident>,
     pub inbox: Inbox,
     pub members: HashMap<Token, Member>,
     registrations: Window,
@@ -60,6 +67,7 @@ pub struct Member {
     pub identity: Identity,
     pub expires: i64,
     pub changed: watch::Sender<()>,
+    pub presence: broadcast::Sender<Arc<str>>,
     requests: Window,
 }
 impl Member {
@@ -73,6 +81,7 @@ impl Member {
             identity: Identity::from_secret_key_bytes(&a.seed),
             expires: a.expires,
             changed: watch::channel(()).0,
+            presence: broadcast::channel(128).0,
             requests: Window::new(),
         }
     }
@@ -116,13 +125,40 @@ pub fn validate(name: &str) -> Result<(), Failure> {
 }
 
 impl Directory {
+    fn check_available(&self, name: &str) -> Result<(), Failure> {
+        if self.lookup(name).is_ok()
+            || self
+                .resident
+                .as_ref()
+                .is_some_and(|r| r.name.eq_ignore_ascii_case(name))
+        {
+            return Err((StatusCode::CONFLICT, "nickname already taken"));
+        }
+        Ok(())
+    }
+
+    fn check_mutable(&self, key: Token) -> Result<(), Failure> {
+        if self.resident.as_ref().is_some_and(|r| r.digest == key) {
+            return Err((StatusCode::FORBIDDEN, "managed locally"));
+        }
+        Ok(())
+    }
+
     pub fn rename(&mut self, key: Token, name: String) -> Result<(), Failure> {
         validate(&name)?;
         self.expire()?;
-        if !self.member(&key)?.name.eq_ignore_ascii_case(&name) && self.lookup(&name).is_ok() {
-            return Err((StatusCode::CONFLICT, "nickname already taken"));
+        self.check_mutable(key)?;
+        let member = self.member(&key)?;
+        if !member.name.eq_ignore_ascii_case(&name) {
+            self.check_available(&name)?;
         }
+        let old = member.name.clone();
+        let id = member.identity.pubkey_bytes();
+        let rooms = self.inbox.joined(&id).map_err(|_| INTERNAL)?;
         self.inbox.rename(&key, &name).map_err(|_| INTERNAL)?;
+        for room in rooms {
+            self.announce(&room, &id, "nick", &old, Some(&name));
+        }
         self.members.get_mut(&key).ok_or(INVALID)?.name = name;
         Ok(())
     }
@@ -142,6 +178,15 @@ impl Directory {
     }
 
     pub fn authenticate(&mut self, key: Token) -> Result<Token, Failure> {
+        // A local reservation can claim a fresh ordinary lease after expiry.
+        if self.member(&key).is_err()
+            && let Some(r) = &self.resident
+            && r.digest == key
+        {
+            let name = r.name.clone();
+            self.expire()?;
+            self.create(name, key)?;
+        }
         let m = self
             .members
             .get_mut(&key)
@@ -155,28 +200,32 @@ impl Directory {
         validate(&name)?;
         self.registrations.check(30)?;
         self.expire().map_err(|_| INTERNAL)?;
-        if self.lookup(&name).is_ok() {
-            return Err((StatusCode::CONFLICT, "nickname already taken"));
-        }
+        self.check_available(&name)?;
+        let token = secret();
+        let expires = self.create(name, digest(&token))?;
+        Ok((token, expires))
+    }
+
+    fn create(&mut self, name: String, key: Token) -> Result<i64, Failure> {
         if self.members.len() >= 256 {
             return Err((StatusCode::SERVICE_UNAVAILABLE, "test network full"));
         }
-        let token = secret();
         let expires = now() + 86400;
         let account = Account {
             name,
             expires,
-            digest: digest(&token),
+            digest: key,
             seed: Identity::generate().secret_key_bytes(),
         };
         self.inbox.register(&account).map_err(|_| INTERNAL)?;
         self.members
             .insert(account.digest, Member::restore(account));
-        Ok((token, expires))
+        Ok(expires)
     }
 
     pub fn rotate(&mut self, key: Token) -> Result<String, Failure> {
         self.member(&key)?;
+        self.check_mutable(key)?;
         let token = secret();
         let new = digest(&token);
         self.inbox.rotate(&key, &new).map_err(|_| INTERNAL)?;
@@ -189,9 +238,12 @@ impl Directory {
 
     pub fn release(&mut self, key: Token) -> Result<(), Failure> {
         let member = self.members.get(&key).ok_or(INVALID)?;
-        self.inbox
-            .release(&key, &member.identity.pubkey_bytes())
-            .map_err(|_| INTERNAL)?;
+        let id = member.identity.pubkey_bytes();
+        let rooms = self.inbox.joined(&id).map_err(|_| INTERNAL)?;
+        self.inbox.release(&key, &id).map_err(|_| INTERNAL)?;
+        for room in rooms {
+            self.announce(&room, &id, "quit", &member.name, None);
+        }
         self.members.remove(&key);
         Ok(())
     }
@@ -236,7 +288,17 @@ impl Session {
             .into_iter()
             .map(|a| (a.digest, Member::restore(a)))
             .collect();
+        let resident = match fs::read(path.join("resident.json")) {
+            Ok(data) => {
+                let r: Resident = serde_json::from_slice(&data)?;
+                ensure!(validate(&r.name).is_ok(), "invalid resident name");
+                Some(r)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
         let mut state = Directory {
+            resident,
             members,
             inbox,
             registrations: Window::new(),
@@ -244,6 +306,15 @@ impl Session {
             history: Window::new(),
         };
         ensure!(state.expire().is_ok(), "could not expire old accounts");
+        if let Some(r) = &state.resident {
+            ensure!(
+                state
+                    .members
+                    .iter()
+                    .all(|(key, m)| (key == &r.digest) == m.name.eq_ignore_ascii_case(&r.name)),
+                "resident name or credential already in use"
+            );
+        }
         Ok(Arc::new(Self {
             state: Mutex::new(state),
             sockets: Arc::new(Semaphore::new(128)),
@@ -289,5 +360,39 @@ mod tests {
             original
         );
         assert_eq!(db.inbox.accounts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reserved_nickname_survives_expiry_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        drop(Session::open(&path).unwrap());
+        let key = digest("local token");
+        fs::write(
+            path.join("resident.json"),
+            serde_json::json!({"name":"Operator","digest":key}).to_string(),
+        )
+        .unwrap();
+        {
+            let session = Session::open(&path).unwrap();
+            let mut db = session.state.lock().unwrap();
+            assert_eq!(
+                db.register("operATOR".into()).unwrap_err().0,
+                StatusCode::CONFLICT
+            );
+            let (other, _) = db.register("other".into()).unwrap();
+            assert!(db.rename(digest(&other), "operator".into()).is_err());
+            assert_eq!(db.authenticate(key).unwrap(), key);
+            assert!(db.rotate(key).is_err());
+            assert!(db.rename(key, "other2".into()).is_err());
+            db.members.get_mut(&key).unwrap().expires = now() - 1;
+            assert_eq!(db.authenticate(key).unwrap(), key);
+            assert_eq!(db.member(&key).unwrap().name, "Operator");
+        }
+        let session = Session::open(&path).unwrap();
+        assert_eq!(
+            session.state.lock().unwrap().authenticate(key).unwrap(),
+            key
+        );
     }
 }

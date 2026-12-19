@@ -107,3 +107,63 @@ async fn public_stats_count_unique_listeners_and_only_their_channels() {
         json!({"online":0,"channels":[]})
     );
 }
+
+#[tokio::test]
+async fn presence_is_automatic_live_and_channel_scoped() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, a, b) = open(&tmp.path().join("data")).await;
+    let room = json!({"channel":"#chat"});
+    request(&app, &a, "/join", room.clone(), 200).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let server = app.clone();
+    let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let check = async {
+        let (mut socket, _) = connect_async(&url).await.unwrap();
+        socket
+            .send(Message::text(json!({"token":&a[7..]}).to_string()))
+            .await
+            .unwrap();
+        let mut frames = socket.map(|item| {
+            serde_json::from_str::<Value>(&item.unwrap().into_text().unwrap()).unwrap()
+        });
+        assert_eq!(frames.next().await.unwrap()["type"], "ready");
+        request(&app, &b, "/join", json!({"channel":"#unrelated"}), 200).await;
+        request(&app, &b, "/join", room.clone(), 200).await;
+        request(&app, &b, "/join", room.clone(), 200).await;
+        request(&app, &b, "/nick", json!({"name":"sam"}), 200).await;
+        request(&app, &b, "/part", room.clone(), 200).await;
+        request(&app, &b, "/part", room.clone(), 200).await;
+        request(&app, &b, "/join", room, 200).await;
+        let delete = Request::delete("/session")
+            .header("authorization", &b)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.clone().oneshot(delete).await.unwrap().status(), 204);
+        for (kind, name) in [
+            ("join", "bob"),
+            ("nick", "bob"),
+            ("part", "sam"),
+            ("join", "sam"),
+            ("quit", "sam"),
+        ] {
+            let event = frames.next().await.unwrap();
+            assert_eq!(event["type"], kind);
+            assert_eq!(event["name"], name);
+            assert_eq!(event["channel"], "#chat");
+            if kind == "nick" {
+                assert_eq!(event["new_name"], "sam");
+            }
+        }
+        assert_eq!(
+            request(&app, &a, "/messages", Value::Null, 200).await["messages"],
+            json!([])
+        );
+    };
+    tokio::time::timeout(Duration::from_secs(5), check)
+        .await
+        .unwrap();
+    task.abort();
+}

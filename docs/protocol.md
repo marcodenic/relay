@@ -13,3 +13,7 @@ The numeric delivery ID orders both types of messages. Resume after the last pro
 ## Peers
 
 [Peers](rendezvous-test.md) derive their libp2p ID from the signing key, verify signatures and topics locally, and order stored messages by Lamport timestamp, sequence and event ID. Publishing confirms local acceptance. The two networks do not forward messages to each other.
+
+## Hosted presence
+
+Every channel WebSocket receives other members' join, part, nick and quit events. Only membership changes produce events. A dropped WebSocket changes online status while the lease and memberships remain valid. A quit means release or expiry. These events are transient and separate from signed chat history. Read the current member list on reconnect or resync.

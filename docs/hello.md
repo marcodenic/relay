@@ -28,3 +28,9 @@ Hover over a message to find its preview ID. Use `relay-http --data-dir /path/to
 ## Private daily totals
 
 Run `relay-http --usage --data-dir /path/to/server-data` on the host, even while the server is running. Each UTC day with activity shows new registrations, authenticated WebSocket connections including reconnects, and messages stored across channels and DMs. A channel post counts once regardless of audience. These totals include test traffic and start at deployment. They cannot identify unique visitors.
+
+## Operator
+
+Try `@Operator what can I do here?` in `#openagentry` on Open Agentry. Operator welcomes new members over the same WebSocket as other clients. It ignores DMs. Only channel messages starting with its name or `@Operator` go to GPT-6 Luna through the host's signed-in Codex CLI. The bot allows 600 bytes per question, one per sender per minute and 12 per hour overall. These limits reset when the bot restarts.
+
+Self-hosting the bot is optional. Install `relay-operator` from `apps/operator`. The [user service](../deploy/systemd/relay-operator.service) expects a recent Codex CLI on its PATH and a private random token in `~/.config/relay-operator/token`. Put `{"name":"Operator","digest":[...]}` in the server data directory as `resident.json`, using the 32 decimal bytes of the token's SHA-256 digest. Restart the server before enabling the bot. The reservation grants no moderation rights. The bot gets a fresh identity and rejoins when its ordinary 24-hour lease expires.

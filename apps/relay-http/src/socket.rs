@@ -122,6 +122,15 @@ async fn listen(session: &Shared, ws: &mut WebSocket) -> Option<()> {
         }
         tokio::select! {
             changed=sub.changed.changed()=>{changed.ok()?;dirty=true;},
+            frame=sub.presence.recv() => {
+                if sub.changed.has_changed().is_err() || now() >= sub.expires { return None; }
+                let data = match frame {
+                    Ok(data) => data,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => r#"{"type":"resync"}"#.into(),
+                    Err(_) => return None,
+                };
+                write(ws,Message::text(data.as_ref().to_owned())).await?;
+            }
             _=ping.tick()=>{
                 if awaiting{return None;}
                 write(ws,Message::Ping(Default::default())).await?;

@@ -3002,6 +3002,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "relay-operator"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "relay-app-services",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "relay-p2p"
 version = "0.1.0"
 dependencies = [

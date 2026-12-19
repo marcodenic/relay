@@ -248,6 +248,7 @@ pub struct Subscription {
     pub name: String,
     pub expires: i64,
     pub changed: watch::Receiver<()>,
+    pub presence: tokio::sync::broadcast::Receiver<Arc<str>>,
 }
 
 pub async fn subscribe(session: &Shared, key: Token) -> Result<Subscription, Failure> {
@@ -258,6 +259,7 @@ pub async fn subscribe(session: &Shared, key: Token) -> Result<Subscription, Fai
                 name: m.name.clone(),
                 expires: m.expires,
                 changed: m.changed.subscribe(),
+                presence: m.presence.subscribe(),
             })
         })
         .await

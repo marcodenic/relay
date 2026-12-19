@@ -27,6 +27,18 @@ fn receive(json: bool, event: Value) {
             msg["from"].as_str().unwrap_or_default(),
             msg["body"].as_str().unwrap_or_default()
         ),
+        Some(kind @ ("join" | "part" | "quit" | "nick")) => {
+            let room = event["channel"].as_str().unwrap_or_default();
+            let name = event["name"].as_str().unwrap_or_default();
+            let action = match kind {
+                "join" => "joined".to_string(),
+                "part" => "left".to_string(),
+                "nick" => format!("is now {}", event["new_name"].as_str().unwrap_or_default()),
+                _ => "quit".to_string(),
+            };
+            format!("[{room}] * {name} {action}")
+        }
+        Some("resync") => "Presence changed quickly · use /names to refresh".into(),
         _ => format!("Disconnected · retrying in {}s", event["retry_in"]),
     };
     show(json, &event, text);
@@ -152,7 +164,7 @@ impl Chat {
         let mut rx = stdin_lines(!cli.no_stdin);
         let json = self.json;
         let client = self.client.clone();
-        let listen = client.listen(|e| receive(json, e));
+        let listen = client.listen(0, |e| receive(json, e));
         tokio::pin!(listen);
         loop {
             tokio::select! {
