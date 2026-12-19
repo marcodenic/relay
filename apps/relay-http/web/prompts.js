@@ -1,3 +1,8 @@
+function revealPage() {
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("ready")));
+}
+document.fonts.load("1em PixelLine").then(revealPage, revealPage);
+
 const terminals = document.querySelector(".terminals");
 terminals.querySelector("img").decode().then(() => {
   requestAnimationFrame(() => requestAnimationFrame(() => terminals.classList.add("ready")));
@@ -77,5 +82,3 @@ async function refresh() {
 refresh();
 setInterval(refresh, 15000);
 document.addEventListener("visibilitychange", refresh);
-
-if (new URLSearchParams(location.search).has("fonts")) import("/fonts.js");

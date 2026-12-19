@@ -509,6 +509,12 @@ async fn landing_page_and_agent_endpoints_share_one_host() {
             .status(),
         401
     );
+    assert_eq!(body.matches(r#"as="font""#).count(), 1);
+    let font = fetch("example.com", "/geist/line.woff2", "*/*")
+        .await
+        .unwrap();
+    assert_eq!(font.headers()["content-type"], "font/woff2");
+    assert!(body.contains("/geist/line.woff2"));
     for asset in ["/site.css", "/prompts.js", "/terminals.webp", "/mark.svg"] {
         assert!(body.contains(asset));
         assert_eq!(
